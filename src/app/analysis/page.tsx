@@ -141,7 +141,7 @@ export default function AnalysisPage() {
           <div className="bg-white/40 backdrop-blur-2xl border border-white/60 rounded-[2.5rem] p-8 shadow-xl">
             <h3 className="text-xl font-bold text-slate-800 mb-4">Топ 5 шофьори по брой сигнали</h3>
             <ResponsiveContainer width="100%" height={300}>
-                <BarChart layout="vertical" data={chartDataByDriver} margin={{ top: 5, right: 20, left: 20, bottom: 5 }}>
+                <BarChart layout="vertical" data={chartDataByDriver} margin={{ top: 5, right: 30, left: 150, bottom: 5 }}>
                     <defs>
                         <linearGradient id="colorIndigo" x1="0" y1="0" x2="1" y2="0">
                             <stop offset="5%" stopColor={COLORS.indigo} stopOpacity={0.8}/>
@@ -175,7 +175,7 @@ export default function AnalysisPage() {
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(0, 0, 0, 0.05)" />
                 <XAxis dataKey="name" stroke="#334155" tick={{ fill: '#475569' }}/>
                 <YAxis stroke="#334155" tick={{ fill: '#475569' }}/>
-                <Tooltip contentStyle={{ backgroundColor: 'rgba(255,255,255,0.8)', border: '1px solid rgba(0,0,0,0.1)', borderRadius: '1rem' }}/>
+                <Tooltip contentStyle={{ backgroundColor: 'rgba(255,255,255,0.8)', border: '1px solid rgba(0,0,0,0.1)', borderRadius: '1rem' }} />
                 <Line type="monotone" dataKey="Брой сигнали" stroke={COLORS.orange} strokeWidth={4} filter="url(#shadow)"/>
               </LineChart>
             </ResponsiveContainer>

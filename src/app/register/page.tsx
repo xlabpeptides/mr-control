@@ -10,7 +10,7 @@ export default function RegisterPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [department, setDepartment] = useState('');
+  const [department, setDepartment] = useState('Доставки');
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
@@ -20,23 +20,20 @@ export default function RegisterPage() {
     setIsLoading(true);
     setError(null);
 
-    if (!department) {
-      setError("Моля, изберете звено.");
-      setIsLoading(false);
-      return;
-    }
-
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       const user = userCredential.user;
 
       await setDoc(doc(db, 'users', user.uid), {
         name: name,
-        department: department,
         email: email,
+        departments: [department], // Save as an array
+        role: "Потребител",
+        status: "pending"
       });
 
-      router.push('/');
+      alert("Успешна регистрация! Вашият профил е създаден и очаква одобрение от администратор.");
+      router.push('/login');
     } catch (error: any) {
       setError(error.message);
     } finally {
@@ -89,8 +86,6 @@ export default function RegisterPage() {
               required
               className="w-full p-4 bg-white/50 border border-white/60 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-400 text-slate-800"
             >
-              <option value="" disabled>Избери звено...</option>
-              <option>Контролинг</option>
               <option>Доставки</option>
               <option>Счетоводство</option>
             </select>

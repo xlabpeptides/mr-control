@@ -3,6 +3,15 @@ import { Inter } from 'next/font/google';
 
 const inter = Inter({ subsets: ['latin', 'cyrillic'] });
 
+export const metadata = {
+  title: "Mr. Control",
+  description: "Система за управление и анализ на сигнали",
+  icons: {
+    icon: "/Logo.png",
+    apple: "/Logo.png"
+  }
+};
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="bg">

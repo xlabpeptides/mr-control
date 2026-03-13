@@ -1,54 +1,44 @@
 'use client';
 import React, { useState, useEffect, useRef } from "react";
 import { auth, db } from "../lib/firebase";
-import { doc, getDoc, setDoc, collection, getDocs, deleteDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import Papa from "papaparse";
 import Header from "../components/Header";
 import PizzaLoader from "../components/PizzaLoader";
 import OrderDetailModal from "../components/OrderDetailModal";
-import { UploadCloud, AlertCircle, Trash } from "lucide-react";
-
-const calculateDelay = (startStr: string, endStr: string) => {
-  const start = new Date(startStr).getTime();
-  const end = new Date(endStr).getTime();
-  if (isNaN(start) || isNaN(end)) return 0;
-  return Math.floor((end - start) / 60000); // 60000 ms in a minute
-};
+import { UploadCloud, Calendar, Store } from "lucide-react";
 
 export default function Dashboard() {
   const [userName, setUserName] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [signals, setSignals] = useState<any[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
-  const [debugMsg, setDebugMsg] = useState<string | null>(null);
   const [filterStore, setFilterStore] = useState("");
   const [filterDate, setFilterDate] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const fetchSignals = async () => {
-    const signalsCollection = collection(db, "signals");
-    const signalsSnapshot = await getDocs(signalsCollection);
-    const signalsList = signalsSnapshot.docs.map(doc => doc.data());
-    setSignals(signalsList);
-  };
+  const [viewMode, setViewMode] = useState<"active" | "archive">("active");
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
-        try {
-          const userRef = doc(db, "users", user.uid);
-          const userSnap = await getDoc(userRef);
-          if (userSnap.exists() && userSnap.data().name) {
-            setUserName(userSnap.data().name);
-          } else {
-            await setDoc(userRef, { name: "Евгени Георгиев", email: user.email, role: "Контролинг" }, { merge: true });
-            setUserName("Евгени Георгиев");
+        const userRef = doc(db, "users", user.uid);
+        const userSnap = await getDoc(userRef);
+        if (userSnap.exists()) {
+          const userData = userSnap.data();
+          if (userData.status === "pending" || userData.status === "inactive") {
+            alert("Вашият акаунт чака одобрение от администратор или е деактивиран.");
+            await auth.signOut();
+            window.location.href = "/login";
+            return;
           }
-          fetchSignals();
-        } catch (err) {
-          setUserName(user.email);
+          setUserName(userData.name ? userData.name : user.email);
+          if (userData.role === 'Администратор' || user.email === 'e.georgiev@mrpizza.bg') {
+            setIsAdmin(true);
+          }
         }
+        fetchSignals();
       } else {
         window.location.href = "/login";
       }
@@ -56,97 +46,102 @@ export default function Dashboard() {
     return () => unsubscribe();
   }, []);
 
+  const fetchSignals = async () => {
+    setIsProcessing(true);
+    try {
+      const querySnapshot = await getDocs(collection(db, "signals"));
+      const data = querySnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+      setSignals(data);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const deleteSignal = async (id: string) => {
+    console.log("Delete triggered directly for ID:", id);
+    try {
+      // 1. Delete from Firestore immediately
+      await deleteDoc(doc(db, "signals", id));
+      
+      // 2. Update local state to remove the row
+      setSignals(prev => prev.filter(s => s.id !== id));
+      
+      // 3. Close the modal automatically
+      setSelectedOrder(null);
+      
+    } catch (err) {
+      console.error("Delete failed", err);
+      alert("Грешка при изтриване на сигнала от базата данни.");
+    }
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setIsProcessing(true);
-    setDebugMsg(null);
 
     Papa.parse(file, {
       header: true,
       skipEmptyLines: true,
       transformHeader: (h) => h.trim(),
       complete: async (results) => {
-        try {
-          if (!results.data || results.data.length === 0) {
-            setDebugMsg("Файлът е празен или не може да се прочете.");
-            setIsProcessing(false);
-            return;
-          }
+        const lateOrders = results.data.filter((row: any) => {
+          const placed = new Date(row["Order Placed At Time"]).getTime();
+          const delivered = new Date(row["Job Delivered At"]).getTime();
+          if (isNaN(placed) || isNaN(delivered)) return false;
+          const delay = Math.floor((delivered - placed) / 60000);
+          row.delay = delay;
+          return delay >= 66;
+        }).map((row: any) => {
+          let cleanId = row["Order Description"] ? row["Order Description"].replace('#', '').trim() : row["Order Partners Unique Internal Order ID"];
+          return {
+            id: cleanId || "Липсва",
+            customer: row["Order Recipient Name"] || "Липсва",
+            store: row["Store Name"] || "Липсва",
+            driver: `${row["Job Assigned Driver First Name"] || ''} ${row["Job Assigned Driver Last Name"] || ''}`.trim() || "Липсва",
+            placedAt: row["Order Placed At Time"] || "-",
+            pickedUpAt: row["Job Picked Up At"] || "-",
+            deliveredAt: row["Job Delivered At"] || "-",
+            delay: row.delay,
+            createdAt: new Date().toISOString(),
+          };
+        });
 
-          const rawHeaders = Object.keys(results.data[0] || {}).join(" | ");
-
-          const lateOrders = results.data.filter((row: any) => {
-            const delay = calculateDelay(row["Order Placed At Time"], row["Job Delivered At"]);
-            row.delay = delay;
-            return delay >= 66;
-          }).map((row: any) => {
-            const driverFirstName = row["Job Assigned Driver First Name"] || "";
-            const driverLastName = row["Job Assigned Driver Last Name"] || "";
-            const driverFullName = `${driverFirstName} ${driverLastName}`.trim();
-            
-            let cleanId = row["Order Description"] ? row["Order Description"].replace('#', '').trim() : row["Order Partners Unique Internal Order ID"];
-
-            return {
-              id: cleanId || `fallback-${Date.now()}`,
-              customer: row["Order Recipient Name"] || "Липсва Име",
-              store: row["Store Name"] || "Липсва Обект",
-              driver: driverFullName || "Липсва шофьор",
-              placedAt: row["Order Placed At Time"] || "-",
-              pickedUpAt: row["Job Picked Up At"] || "-",
-              deliveredAt: row["Job Delivered At"] || "-",
-              delay: row.delay
-            };
-          });
-
-          if (lateOrders.length === 0) {
-            setDebugMsg(`Не са открити закъснения над 66 минути. Видяни колони в файла: ${rawHeaders}`);
-          } else {
-            for (const order of lateOrders) {
-              await setDoc(doc(db, 'signals', order.id.toString()), order, { merge: true });
-            }
-            await fetchSignals(); // Refresh list from Firestore
-            setDebugMsg(null);
-          }
-        } catch (err: any) {
-          setDebugMsg("Грешка при обработка: " + err.message);
+        for (const order of lateOrders) {
+          if (order.id !== "Липсва") await setDoc(doc(db, "signals", order.id), order);
         }
-        setIsProcessing(false);
+        await fetchSignals();
         e.target.value = ''; 
-      },
-      error: (error) => {
-        setDebugMsg("Грешка при четене на CSV: " + error.message);
-        setIsProcessing(false);
       }
     });
   };
 
-  const deleteSignal = async (id: string) => {
-    if (window.confirm('Сигурен ли сте, че искате да изтриете този сигнал?')) {
-      try {
-        await deleteDoc(doc(db, "signals", id.toString()));
-        setSignals(prevSignals => prevSignals.filter(s => s.id !== id));
-      } catch (error) {
-        console.error("Error removing document: ", error);
-        setDebugMsg("Грешка при изтриване на сигнал.");
-      }
-    }
-  };
-
-  const uniqueStores = [...new Set(signals.map(s => s.store))].sort();
-  const uniqueDates = [...new Set(signals.map(s => new Date(s.placedAt).toLocaleDateString('bg-BG')))].sort((a, b) => new Date(b.split('.').reverse().join('-')).getTime() - new Date(a.split('.').reverse().join('-')).getTime());
-
-  const filteredSignals = signals.filter(signal => {
-    const storeMatch = filterStore ? signal.store === filterStore : true;
-    const dateMatch = filterDate ? new Date(signal.placedAt).toLocaleDateString('bg-BG') === filterDate : true;
-    return storeMatch && dateMatch;
+  const uniqueStores = Array.from(new Set(signals.map(s => s.store))).filter(Boolean);
+  
+  const todayStr = new Date().toISOString().split('T')[0];
+  
+  const filteredSignals = signals.filter(s => {
+    // If the signal was created today, it is active. Otherwise, it is archive.
+    // Older signals without createdAt fallback to archive.
+    const isToday = s.createdAt && s.createdAt.startsWith(todayStr);
+    const matchView = viewMode === "active" ? isToday : !isToday;
+    
+    const matchStore = filterStore ? s.store === filterStore : true;
+    const matchDate = filterDate ? s.placedAt.includes(filterDate) : true;
+    
+    return matchView && matchStore && matchDate;
+  }).sort((a, b) => {
+    // Sort descending by actual order time
+    const timeA = new Date(a.placedAt).getTime();
+    const timeB = new Date(b.placedAt).getTime();
+    return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
   });
 
   return (
     <>
       <Header userName={userName} />
       {isProcessing ? (
-        <PizzaLoader />
+        <div className="flex justify-center items-center min-h-[60vh]"><PizzaLoader /></div>
       ) : (
         <div className="mt-10">
           <div 
@@ -159,43 +154,62 @@ export default function Dashboard() {
             <input type="file" accept=".csv" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
           </div>
 
-          {debugMsg && (
-            <div className="bg-red-100 border-l-4 border-red-500 text-red-700 p-6 rounded-2xl mb-10 shadow-md">
-              <div className="flex items-center mb-2">
-                <AlertCircle className="w-6 h-6 mr-2" />
-                <h4 className="font-bold text-lg">Диагностика на файла:</h4>
-              </div>
-              <p className="font-mono text-sm break-words">{debugMsg}</p>
-            </div>
-          )}
-
-          {signals.length > 0 && (
+          {(signals.length > 0) && (
             <div className="bg-white/20 backdrop-blur-3xl rounded-3xl p-8 border border-white/60 shadow-2xl">
-              <div className="flex gap-4 mb-6">
-                <select onChange={(e) => setFilterStore(e.target.value)} value={filterStore} className="flex-1 bg-white/50 border border-slate-300 rounded-xl px-4 py-2 font-semibold text-slate-700 shadow-sm">
-                  <option value="">Всички обекти</option>
-                  {uniqueStores.map(store => <option key={store} value={store}>{store}</option>)}
-                </select>
-                <select onChange={(e) => setFilterDate(e.target.value)} value={filterDate} className="flex-1 bg-white/50 border border-slate-300 rounded-xl px-4 py-2 font-semibold text-slate-700 shadow-sm">
-                  <option value="">Всички дати</option>
-                  {uniqueDates.map(date => <option key={date} value={date}>{date}</option>)}
-                </select>
+              <div className="flex flex-col md:flex-row gap-4 mb-8">
+                <div className="flex items-center bg-white/40 backdrop-blur-xl border border-white/60 rounded-2xl px-4 py-3 shadow-sm w-full md:w-1/3">
+                  <Store className="text-blue-500 mr-3" size={20} />
+                  <select 
+                    className="bg-transparent w-full outline-none text-slate-700 font-medium"
+                    value={filterStore}
+                    onChange={(e) => setFilterStore(e.target.value)}
+                  >
+                    <option value="">Всички обекти</option>
+                    {uniqueStores.map((store, i) => <option key={i} value={store as string}>{store as string}</option>)}
+                  </select>
+                </div>
+    
+                <div className="flex items-center bg-white/40 backdrop-blur-xl border border-white/60 rounded-2xl px-4 py-3 shadow-sm w-full md:w-1/3">
+                  <Calendar className="text-blue-500 mr-3" size={20} />
+                  <input 
+                    type="date" 
+                    className="bg-transparent w-full outline-none text-slate-700 font-medium"
+                    value={filterDate}
+                    onChange={(e) => setFilterDate(e.target.value)}
+                  />
+                </div>
               </div>
-
-              <h2 className="text-3xl font-extrabold text-slate-800 mb-6 drop-shadow-sm">Закъснели поръчки ({filteredSignals.length})</h2>
-              {filteredSignals.map((order) => (
-                <div 
-                  key={order.id}
-                  onClick={() => setSelectedOrder(order)}
-                  className="bg-white/50 odd:bg-white/30 hover:bg-white/70 transition-all cursor-pointer rounded-2xl p-5 mb-3 flex justify-between items-center shadow-sm border border-white/40"
+              <div className="flex gap-3 mb-8">
+                <button 
+                  onClick={() => setViewMode("active")} 
+                  className={`px-8 py-2.5 rounded-xl font-extrabold transition-all duration-300 ${viewMode === "active" ? "bg-blue-600 text-white shadow-lg shadow-blue-500/30" : "bg-white/50 text-slate-600 hover:bg-white/80 border border-white/60"}`}
                 >
-                  <span className="text-base font-semibold text-slate-700 w-1/3">Обект: {order.store} | {new Date(order.placedAt).toLocaleDateString('bg-BG')}</span>
-                  <span className="text-lg text-slate-900 font-extrabold w-1/3 text-center">Поръчка #{order.id}</span>
-                  <div className="w-1/3 flex justify-end items-center">
-                    <span className="bg-red-500 text-white px-5 py-2 rounded-full font-extrabold shadow-lg mr-4">{order.delay} мин</span>
-                    <button onClick={(e) => { e.stopPropagation(); deleteSignal(order.id); }} className="text-slate-300 hover:text-red-500 transition-colors p-2">
-                      <Trash size={20} />
-                    </button>
+                  Активни
+                </button>
+                <button 
+                  onClick={() => setViewMode("archive")} 
+                  className={`px-8 py-2.5 rounded-xl font-extrabold transition-all duration-300 ${viewMode === "archive" ? "bg-blue-600 text-white shadow-lg shadow-blue-500/30" : "bg-white/50 text-slate-600 hover:bg-white/80 border border-white/60"}`}
+                >
+                  Архив
+                </button>
+              </div>
+              <h2 className="text-3xl font-extrabold text-slate-800 mb-6 drop-shadow-sm">Закъснели поръчки ({filteredSignals.length})</h2>
+              {filteredSignals.map((order, idx) => (
+                <div 
+                  key={idx} 
+                  onClick={() => setSelectedOrder(order)}
+                  className="bg-white/50 odd:bg-white/30 hover:bg-white/80 transition-all duration-300 transform hover:-translate-y-1 hover:scale-[1.01] hover:shadow-xl cursor-pointer rounded-2xl p-5 mb-4 flex justify-between items-center border border-white/40 group relative"
+                >
+                  <span className="text-lg font-bold text-slate-700 w-1/3">
+                    Обект: {order.store} | {order.placedAt.split(' ')[0]}
+                  </span>
+                  <span className="text-lg text-slate-600 font-semibold w-1/3 text-center">
+                    Поръчка #{order.id}
+                  </span>
+                  <div className="w-1/3 flex justify-end items-center gap-4 relative z-10">
+                    <span className="bg-red-500 text-white px-5 py-2 rounded-full font-extrabold shadow-lg">
+                      {order.delay} мин
+                    </span>
                   </div>
                 </div>
               ))}
@@ -203,7 +217,7 @@ export default function Dashboard() {
           )}
         </div>
       )}
-      {selectedOrder && <OrderDetailModal order={selectedOrder} onClose={() => setSelectedOrder(null)} />}
+      {selectedOrder && <OrderDetailModal order={selectedOrder} onClose={() => setSelectedOrder(null)} onDelete={(id) => deleteSignal(id)} isAdmin={isAdmin} />}
     </>
   );
 }
