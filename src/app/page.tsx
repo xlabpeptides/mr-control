@@ -1,65 +1,140 @@
-import Image from "next/image";
+"use client";
+import React, { useState, useEffect, useRef } from "react";
+import { auth, db } from "../lib/firebase";
+import { doc, getDoc } from "firebase/firestore";
+import { onAuthStateChanged } from "firebase/auth";
+import Papa from "papaparse";
+import Header from "../components/Header";
+import PizzaLoader from "../components/PizzaLoader";
+import OrderDetailModal from "../components/OrderDetailModal";
+import { UploadCloud } from "lucide-react";
 
-export default function Home() {
+const timeToMinutes = (t: string) => {
+  if (!t || typeof t !== 'string' || !t.includes(':')) return 0;
+  const [h, m] = t.split(':');
+  return parseInt(h) * 60 + parseInt(m);
+};
+
+export default function Dashboard() {
+  const [userName, setUserName] = useState<string | null>(null);
+  const [signals, setSignals] = useState<any[]>([]);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        try {
+          const userSnap = await getDoc(doc(db, "users", user.uid));
+          if (userSnap.exists() && userSnap.data().name) {
+            setUserName(userSnap.data().name);
+          } else {
+            setUserName(user.email);
+          }
+        } catch (err) {
+          setUserName(user.email);
+        }
+      } else {
+        window.location.href = "/login";
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    console.log("1. File detected via button:", file?.name);
+    if (!file) return;
+    setIsProcessing(true);
+
+    Papa.parse(file, {
+      header: true,
+      skipEmptyLines: true,
+      transformHeader: (h) => h.trim(),
+      complete: (results) => {
+        console.log("2. PapaParse raw data:", results.data);
+        try {
+          const lateOrders = results.data.filter((row: any) => {
+            const placed = timeToMinutes(row["Job Placed At Time"]);
+            const delivered = timeToMinutes(row["Job Delivered At Time"]);
+            if (placed === 0 || delivered === 0) return false;
+            const delay = delivered - placed;
+            row.delay = delay;
+            return delay >= 66;
+          }).map((row: any) => ({
+            id: row["Job #"] || "N/A",
+            customer: row["Customer Name"] || "N/A",
+            store: row["Store"] || "N/A",
+            driver: row["Driver"] || "N/A",
+            placedAt: row["Job Placed At Time"] || "-",
+            pickedUpAt: row["Job Picked Up At Time"] || "-",
+            deliveredAt: row["Job Delivered At Time"] || "-",
+            delay: row.delay
+          }));
+
+          console.log("3. Filtered Late Orders (>= 66 min):", lateOrders);
+          setSignals(lateOrders);
+        } catch (err) {
+          console.error("Filtering error:", err);
+        }
+        setIsProcessing(false);
+        e.target.value = ''; // Reset input so you can upload again
+      },
+      error: (error) => {
+        console.error("PapaParse error:", error);
+        setIsProcessing(false);
+      }
+    });
+  };
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+    <>
+      <Header userName={userName} />
+      {isProcessing ? (
+        <PizzaLoader />
+      ) : (
+        <div className="mt-10">
+          <div 
+            className="mb-10 p-10 border-2 border-dashed border-blue-400 rounded-3xl bg-white/30 backdrop-blur-xl flex flex-col items-center justify-center cursor-pointer hover:bg-white/40 transition-all shadow-lg"
+            onClick={() => {
+              console.log("0. Upload zone clicked!");
+              fileInputRef.current?.click();
+            }}
           >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+            <UploadCloud className="w-16 h-16 text-blue-600 mb-4 drop-shadow-md" />
+            <h3 className="text-2xl font-bold text-slate-800">Кликни за качване на CSV репорт</h3>
+            <p className="text-slate-600 mt-2 font-medium">Системата ще филтрира закъснения над 66 минути</p>
+            <input 
+              type="file" 
+              accept=".csv" 
+              ref={fileInputRef} 
+              onChange={handleFileUpload} 
+              className="hidden" 
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+          </div>
+
+          {signals.length > 0 && (
+            <div className="bg-white/20 backdrop-blur-3xl rounded-3xl p-8 border border-white/60 shadow-2xl">
+              <h2 className="text-3xl font-extrabold text-slate-800 mb-6 drop-shadow-sm">Закъснели поръчки ({signals.length})</h2>
+              {signals.map((order, idx) => (
+                <div 
+                  key={idx} 
+                  onClick={() => setSelectedOrder(order)}
+                  className="bg-white/50 odd:bg-white/30 hover:bg-white/70 transition-all cursor-pointer rounded-2xl p-5 mb-3 flex justify-between items-center shadow-sm border border-white/40"
+                >
+                  <span className="text-lg font-bold text-slate-700 w-1/3">Обект: {order.store}</span>
+                  <span className="text-lg text-slate-600 font-semibold w-1/3 text-center">Поръчка #{order.id}</span>
+                  <div className="w-1/3 flex justify-end">
+                    <span className="bg-red-500 text-white px-5 py-2 rounded-full font-extrabold shadow-lg">{order.delay} мин</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-      </main>
-    </div>
+      )}
+      {selectedOrder && <OrderDetailModal order={selectedOrder} onClose={() => setSelectedOrder(null)} />}
+    </>
   );
 }
