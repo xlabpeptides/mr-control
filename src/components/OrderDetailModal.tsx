@@ -1,6 +1,7 @@
-import { X, ShoppingCart, Bike, CheckCircle, Clock, Trash2 } from "lucide-react";
+import { X, ShoppingCart, Bike, CheckCircle, Clock, Trash2, Copy } from "lucide-react";
+import { Signal } from "../lib/types";
 
-export default function OrderDetailModal({ order, onClose, onDelete, isAdmin }: { order: any, onClose: () => void, onDelete?: (id: string) => void, isAdmin?: boolean }) {
+export default function OrderDetailModal({ order, onClose, onDelete, isAdmin }: { order: Signal, onClose: () => void, onDelete?: (id: string) => void, isAdmin?: boolean }) {
   if (!order) return null;
 
   const calculateDiff = (startStr: string, endStr: string) => {
@@ -15,74 +16,103 @@ export default function OrderDetailModal({ order, onClose, onDelete, isAdmin }: 
   const prepTime = calculateDiff(order.placedAt, order.pickedUpAt);
   const deliveryTime = calculateDiff(order.pickedUpAt, order.deliveredAt);
 
+  const driverType = order.glovoOrderId ? "доставчик на Glovo" : `наш доставчик (${order.driver})`;
+  const reportText = `Поръчка #${order.id} е направена през ${order.platform || 'САЙТ'} и е заплатена ${order.paymentMethod || 'неизвестно'}, като доставката е извършена от ${driverType} в рамките на ${order.delay} минути. Стойността на поръчката е ${order.orderValue ? order.orderValue.toFixed(2) : "0.00"} €.`;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
-      <div className="bg-white rounded-[2rem] p-8 max-w-lg w-full relative shadow-2xl border border-slate-200">
-        <button onClick={onClose} className="absolute top-6 right-6 text-slate-400 hover:text-slate-800 transition-colors">
-          <X size={28} />
-        </button>
-        
-        <h3 className="text-2xl font-extrabold text-slate-900 mb-1">
-          Поръчка #{order.id}
-        </h3>
-        <p className="text-slate-600 font-medium mb-8">Обект: <span className="text-slate-900 font-bold">{order.store}</span></p>
-
-        <div className="space-y-0 mb-8">
-          <div className="flex items-center bg-blue-50 p-4 rounded-xl border border-blue-100 relative z-10">
-            <ShoppingCart className="text-blue-500 mr-4 shrink-0" size={24} />
-            <div>
-              <p className="text-sm font-bold text-slate-900">Поръчана</p>
-              <p className="text-sm text-slate-600 font-medium">{order.placedAt}</p>
-            </div>
-          </div>
-          
-          <div className="ml-8 my-2 flex items-center gap-2 text-slate-500 font-bold text-sm bg-slate-50 border border-slate-100 w-fit px-4 py-1.5 rounded-lg shadow-sm">
-            <Clock size={16} className="text-blue-500" /> Подготовка: <span className="text-blue-600">{prepTime} мин</span>
-          </div>
-
-          <div className="flex items-center bg-orange-50 p-4 rounded-xl border border-orange-100 relative z-10">
-            <Bike className="text-orange-500 mr-4 shrink-0" size={24} />
-            <div>
-              <p className="text-sm font-bold text-slate-900">Взета от обект</p>
-              <p className="text-sm text-slate-600 font-medium">{order.pickedUpAt}</p>
-            </div>
-          </div>
-
-          <div className="ml-8 my-2 flex items-center gap-2 text-slate-500 font-bold text-sm bg-slate-50 border border-slate-100 w-fit px-4 py-1.5 rounded-lg shadow-sm">
-            <Clock size={16} className="text-orange-500" /> Път до клиент: <span className="text-orange-600">{deliveryTime} мин</span>
-          </div>
-
-          <div className="flex items-center bg-green-50 p-4 rounded-xl border border-green-100 relative z-10">
-            <CheckCircle className="text-green-500 mr-4 shrink-0" size={24} />
-            <div>
-              <p className="text-sm font-bold text-slate-900">Доставена</p>
-              <p className="text-sm text-slate-600 font-medium">{order.deliveredAt}</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex justify-between items-center text-sm font-medium text-slate-600 mb-6 bg-slate-50 p-4 rounded-xl border border-slate-100">
-          <p>Клиент: <span className="font-bold text-slate-900">{order.customer}</span></p>
-          <p>Шофьор: <span className="font-bold text-slate-900">{order.driver}</span></p>
-        </div>
-
-        <div className="w-full bg-red-500 text-white text-center py-4 rounded-xl font-black text-xl shadow-lg shadow-red-500/30 flex justify-center items-center gap-2">
-          <Clock size={24} /> Общо закъснение: {order.delay} мин
-        </div>
-
-        {isAdmin && onDelete && (
-          <button 
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onDelete(order.id);
-            }} 
-            className="mt-6 w-full flex justify-center items-center gap-2 py-4 rounded-xl font-black text-red-600 bg-red-100 hover:bg-red-200 transition-all border border-red-200 shadow-sm relative z-50"
-          >
-            <Trash2 size={20} /> ИЗТРИЙ ТОЗИ СИГНАЛ
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+      <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] relative z-[101]">
+        <div className="p-6 overflow-y-auto">
+          <button onClick={onClose} className="absolute top-6 right-6 text-slate-400 hover:text-slate-800 transition-colors">
+            <X size={28} />
           </button>
-        )}
+          <h3 className="text-2xl font-extrabold text-slate-900 mb-1">
+            Поръчка #{order.id}
+          </h3>
+          <div className="flex justify-between items-start mb-6">
+            <div>
+              <p className="text-slate-600 font-medium mb-1">Обект: <span className="text-slate-900 font-bold">{order.store}</span></p>
+              <div className="flex items-center gap-2 mt-2">
+                <span className="text-sm font-bold text-slate-500">Канал:</span>
+                <span className="text-xs font-black uppercase tracking-wider bg-purple-100 text-purple-700 px-3 py-1 rounded-lg border border-purple-200">{order.platform || "САЙТ/КОЛ ЦЕНТЪР"}</span>
+              </div>
+            </div>
+            <div className="text-right bg-green-50 px-4 py-2 rounded-xl border border-green-100">
+              <p className="text-xs font-bold text-green-600 uppercase">Стойност</p>
+              <p className="text-xl font-black text-green-700">{order.orderValue ? order.orderValue.toFixed(2) : "0.00"} €</p>
+            </div>
+          </div>
+          <div className="space-y-0 mb-8">
+            <div className="flex items-center bg-blue-50 p-4 rounded-xl border border-blue-100 relative z-10">
+              <ShoppingCart className="text-blue-500 mr-4 shrink-0" size={24} />
+              <div>
+                <p className="text-sm font-bold text-slate-900">Поръчана</p>
+                <p className="text-sm text-slate-600 font-medium">{order.placedAt}</p>
+              </div>
+            </div>
+            <div className="ml-8 my-2 flex items-center gap-2 text-slate-500 font-bold text-sm bg-slate-50 border border-slate-100 w-fit px-4 py-1.5 rounded-lg shadow-sm">
+              <Clock size={16} className="text-blue-500" /> Подготовка: <span className="text-blue-600">{prepTime} мин</span>
+            </div>
+            <div className="flex items-center bg-orange-50 p-4 rounded-xl border border-orange-100 relative z-10">
+              <Bike className="text-orange-500 mr-4 shrink-0" size={24} />
+              <div>
+                <p className="text-sm font-bold text-slate-900">Взета от обект</p>
+                <p className="text-sm text-slate-600 font-medium">{order.pickedUpAt}</p>
+              </div>
+            </div>
+            <div className="ml-8 my-2 flex items-center gap-2 text-slate-500 font-bold text-sm bg-slate-50 border border-slate-100 w-fit px-4 py-1.5 rounded-lg shadow-sm">
+              <Clock size={16} className="text-orange-500" /> Път до клиент: <span className="text-orange-600">{deliveryTime} мин</span>
+            </div>
+            <div className="flex items-center bg-green-50 p-4 rounded-xl border border-green-100 relative z-10">
+              <CheckCircle className="text-green-500 mr-4 shrink-0" size={24} />
+              <div>
+                <p className="text-sm font-bold text-slate-900">Доставена</p>
+                <p className="text-sm text-slate-600 font-medium">{order.deliveredAt}</p>
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center text-sm font-medium text-slate-600 mb-6 bg-slate-50 p-4 rounded-xl border border-slate-100 gap-4">
+            <div className="flex flex-col">
+              <p>Клиент: <span className="font-bold text-slate-900">{order.customer}</span></p>
+              {order.clientPhone !== "-" && <p className="text-blue-600 font-bold mt-1">📞 {order.clientPhone}</p>}
+              {order.distance !== "-" && <p className="text-xs text-slate-500 mt-1">🛣️ Разстояние: {order.distance} км</p>}
+            </div>
+            <div className="flex flex-col text-left sm:text-right w-full sm:w-auto mt-2 sm:mt-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200">
+              <p>Шофьор: <span className="font-bold text-slate-900">{order.driver}</span></p>
+              {order.driverPhone !== "-" && <p className="text-blue-600 font-bold mt-1">📱 {order.driverPhone}</p>}
+              {order.glovoOrderId && (
+                <span className="text-xs font-bold text-orange-600 bg-orange-100 px-2 py-1 rounded-md mt-2 border border-orange-200 inline-block w-fit sm:self-end">
+                  Глово #{order.glovoOrderId}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="w-full bg-red-500 text-white text-center py-4 rounded-xl font-black text-xl shadow-lg shadow-red-500/30 flex justify-center items-center gap-2">
+            <Clock size={24} /> Общо закъснение: {order.delay} мин
+          </div>
+          <div className="mt-8 mb-6 bg-blue-50 border border-blue-200 rounded-xl p-4 relative">
+            <p className="text-xs font-black text-blue-700 uppercase mb-2">Готов текст за портала:</p>
+            <p className="text-sm text-slate-700 font-medium pr-10 italic">{reportText}</p>
+            <button onClick={() => { navigator.clipboard.writeText(reportText); alert("Копирано!"); }} className="absolute top-4 right-4 text-blue-600 hover:bg-blue-200 p-2 rounded-lg bg-white shadow-sm" title="Копирай">
+              <Copy size={20} />
+            </button>
+          </div>
+          {isAdmin && onDelete && (
+            <button 
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if(order.id) {
+                  onDelete(order.id);
+                }
+              }} 
+              className="mt-6 w-full flex justify-center items-center gap-2 py-4 rounded-xl font-black text-red-600 bg-red-100 hover:bg-red-200 transition-all border border-red-200 shadow-sm relative z-50"
+            >
+              <Trash2 size={20} /> ИЗТРИЙ ТОЗИ СИГНАЛ
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

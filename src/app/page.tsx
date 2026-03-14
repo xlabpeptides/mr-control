@@ -8,13 +8,36 @@ import Header from "../components/Header";
 import PizzaLoader from "../components/PizzaLoader";
 import OrderDetailModal from "../components/OrderDetailModal";
 import { UploadCloud, Calendar, Store } from "lucide-react";
+import { Signal } from "../lib/types";
+
+// Define CsvRow interface based on expected CSV headers
+interface CsvRow {
+  "Order Description"?: string;
+  "Order Partners Unique Internal Order ID"?: string;
+  "Order Recipient Name"?: string;
+  "Store Name"?: string;
+  "Job Assigned Driver First Name"?: string;
+  "Job Assigned Driver Last Name"?: string;
+  "Order Placed At Time"?: string;
+  "Job Picked Up At"?: string;
+  "Job Delivered At"?: string;
+  "Special Instructions"?: string;
+  "FleetShare Provider Name"?: string;
+  "FleetShare Provider Order ID"?: string;
+  "Order Grand Total Including Tax"?: string;
+  "Order Recipient Phone Number"?: string;
+  "Job Assigned Driver Phone Number"?: string | number;
+  "Driving Distance (KM)"?: string | number;
+  delay?: number; // Optional delay property
+}
+
 
 export default function Dashboard() {
   const [userName, setUserName] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [signals, setSignals] = useState<any[]>([]);
+  const [signals, setSignals] = useState<Signal[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<Signal | null>(null);
   const [filterStore, setFilterStore] = useState("");
   const [filterDate, setFilterDate] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -50,7 +73,7 @@ export default function Dashboard() {
     setIsProcessing(true);
     try {
       const querySnapshot = await getDocs(collection(db, "signals"));
-      const data = querySnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+      const data = querySnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id })) as Signal[];
       setSignals(data);
     } finally {
       setIsProcessing(false);
@@ -79,15 +102,26 @@ export default function Dashboard() {
       skipEmptyLines: true,
       transformHeader: (h) => h.trim(),
       complete: async (results) => {
-        const lateOrders = results.data.filter((row: any) => {
+        const lateOrders: Signal[] = results.data.filter((row: CsvRow) => {
           const placed = new Date(row["Order Placed At Time"]).getTime();
           const delivered = new Date(row["Job Delivered At"]).getTime();
           if (isNaN(placed) || isNaN(delivered)) return false;
           const delay = Math.floor((delivered - placed) / 60000);
           row.delay = delay;
           return delay >= 66;
-        }).map((row: any) => {
+        }).map((row: CsvRow): Signal => {
           const cleanId = row["Order Description"] ? row["Order Description"].replace('#', '').trim() : row["Order Partners Unique Internal Order ID"];
+          
+          let platform = "САЙТ/КОЛ ЦЕНТЪР";
+          let paymentMethod = "неизвестен";
+          const instr = row["Special Instructions"] || "";
+          if (instr.includes(":")) platform = instr.split(":")[0].toUpperCase();
+          if (instr.includes("CASH")) paymentMethod = "в брой";
+          if (instr.includes("ONLINE_PAY")) paymentMethod = "с карта";
+          
+          const glovoProvider = row["FleetShare Provider Name"];
+          const glovoOrderId = glovoProvider ? row["FleetShare Provider Order ID"] : null;
+
           return {
             id: cleanId || "Липсва",
             customer: row["Order Recipient Name"] || "Липсва",
@@ -96,8 +130,15 @@ export default function Dashboard() {
             placedAt: row["Order Placed At Time"] || "-",
             pickedUpAt: row["Job Picked Up At"] || "-",
             deliveredAt: row["Job Delivered At"] || "-",
-            delay: row.delay,
+            delay: row.delay || 0,
             createdAt: new Date().toISOString(),
+            platform: platform,
+            paymentMethod: paymentMethod,
+            glovoOrderId: glovoOrderId,
+            orderValue: parseFloat(row["Order Grand Total Including Tax"] || "0"),
+            clientPhone: row["Order Recipient Phone Number"] || "-",
+            driverPhone: row["Job Assigned Driver Phone Number"] ? String(row["Job Assigned Driver Phone Number"]).replace('.0', '') : "-",
+            distance: row["Driving Distance (KM)"] || "-"
           };
         });
 
@@ -119,13 +160,13 @@ export default function Dashboard() {
     const matchView = viewMode === "active" ? isToday : !isToday;
     
     const matchStore = filterStore ? s.store === filterStore : true;
-    const matchDate = filterDate ? s.placedAt.includes(filterDate) : true;
+    const matchDate = filterDate && s.placedAt ? s.placedAt.includes(filterDate) : true;
     
     return matchView && matchStore && matchDate;
   }).sort((a, b) => {
-    const timeA = new Date(a.placedAt).getTime();
-    const timeB = new Date(b.placedAt).getTime();
-    return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
+    const timeA = a.placedAt ? new Date(a.placedAt).getTime() : 0;
+    const timeB = b.placedAt ? new Date(b.placedAt).getTime() : 0;
+    return timeB - timeA;
   });
 
   return (
@@ -194,8 +235,11 @@ export default function Dashboard() {
                   <span className="text-lg font-bold text-slate-700 w-full sm:w-auto">
                     Обект: {order.store} | {order.placedAt.split(' ')[0]}
                   </span>
-                  <span className="text-lg text-slate-600 w-full sm:w-auto text-left sm:text-center font-bold">
+                  <span className="text-lg text-slate-600 font-semibold w-full sm:w-auto text-left sm:text-center flex items-center justify-start sm:justify-center gap-2">
                     Поръчка #{order.id}
+                    {order.glovoOrderId && (
+                      <span title="Glovo Delivery" className="bg-orange-500 text-white w-6 h-6 flex items-center justify-center rounded-full font-black text-xs shadow-md">Г</span>
+                    )}
                   </span>
                   <div className="w-full sm:w-auto flex justify-start sm:justify-end items-center gap-4 relative z-10">
                     <span className="bg-red-500 text-white px-5 py-2 rounded-full font-extrabold shadow-lg">
