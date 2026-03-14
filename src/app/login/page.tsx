@@ -39,7 +39,7 @@ export default function LoginPage() {
           className="backdrop-blur-3xl bg-white/30 border border-white/50 rounded-[3rem] p-10 shadow-2xl"
         >
           <div className="flex flex-col items-center justify-center mb-8">
-            <img src="/bez-fon.webp" alt="Mr. Control" className="h-24 w-auto drop-shadow-xl mb-3 hover:scale-105 transition-transform" />
+            <img src="/Bez-fon (1).png" alt="Mr. Control" className="h-36 w-auto drop-shadow-xl mb-3 hover:scale-105 transition-transform mt-4" />
             <p className="text-sm font-semibold text-slate-500 uppercase tracking-widest">
               Приложение на <span className="text-red-600 font-black">Mr. Pizza</span>
             </p>

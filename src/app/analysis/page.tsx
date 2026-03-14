@@ -76,7 +76,7 @@ export default function AnalysisPage() {
     }
     return acc;
   }, {} as Record<string, number>);
-  const chartDataByDriver = Object.keys(signalsByDriver).map(driver => ({ name: driver, value: signalsByDriver[driver] })).sort((a, b) => a.value - b.value).slice(0, 5);
+  const chartDataByDriver = Object.keys(signalsByDriver).map(driver => ({ name: driver, value: signalsByDriver[driver] })).sort((a, b) => a.value - b.value);
 
   const signalsByDay = signals.reduce((acc, signal) => {
     const date = new Date(signal.placedAt).toLocaleDateString('bg-BG');
@@ -150,23 +150,25 @@ export default function AnalysisPage() {
           </div>
 
           {/* Horizontal Bar Chart - Signals by Driver */}
-          <div className="bg-white/40 backdrop-blur-2xl border border-white/60 rounded-[2.5rem] p-8 shadow-xl">
-            <h3 className="text-xl font-bold text-slate-800 mb-4">Топ 5 шофьори по брой сигнали</h3>
-            <ResponsiveContainer width="100%" height={300}>
-                <BarChart layout="vertical" data={chartDataByDriver} margin={{ top: 5, right: 30, left: 150, bottom: 5 }}>
-                    <defs>
-                        <linearGradient id="colorIndigo" x1="0" y1="0" x2="1" y2="0">
-                            <stop offset="5%" stopColor={COLORS.indigo} stopOpacity={0.8}/>
-                            <stop offset="95%" stopColor={COLORS.blue} stopOpacity={0.6}/>
-                        </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(0, 0, 0, 0.05)" />
-                    <XAxis type="number" stroke="#334155" tick={{ fill: '#475569' }} />
-                    <YAxis dataKey="name" type="category" stroke="#334155" tick={{ fill: '#475569' }} />
-                    <Tooltip contentStyle={{ backgroundColor: 'rgba(255,255,255,0.8)', border: '1px solid rgba(0,0,0,0.1)', borderRadius: '1rem' }} />
-                    <Bar dataKey="value" fill="url(#colorIndigo)" radius={[0, 10, 10, 0]} />
-                </BarChart>
-            </ResponsiveContainer>
+        <div className="bg-white/40 backdrop-blur-2xl border border-white/60 rounded-[2.5rem] p-8 shadow-xl w-full overflow-x-auto overflow-y-hidden pb-4">
+            <h3 className="text-xl font-bold text-slate-800 mb-4">Графика с шофьори</h3>
+            <div className="min-w-[700px]">
+                 <ResponsiveContainer width="100%" height={300}>
+                    <BarChart layout="vertical" data={chartDataByDriver} margin={{ top: 5, right: 30, left: 150, bottom: 5 }}>
+                        <defs>
+                            <linearGradient id="colorIndigo" x1="0" y1="0" x2="1" y2="0">
+                                <stop offset="5%" stopColor={COLORS.indigo} stopOpacity={0.8}/>
+                                <stop offset="95%" stopColor={COLORS.blue} stopOpacity={0.6}/>
+                            </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(0, 0, 0, 0.05)" />
+                        <XAxis type="number" stroke="#334155" tick={{ fill: '#475569' }} />
+                        <YAxis dataKey="name" type="category" stroke="#334155" tick={{ fill: '#475569' }} />
+                        <Tooltip contentStyle={{ backgroundColor: 'rgba(255,255,255,0.8)', border: '1px solid rgba(0,0,0,0.1)', borderRadius: '1rem' }} />
+                        <Bar dataKey="value" name="Брой сигнали" fill="url(#colorIndigo)" radius={[0, 10, 10, 0]} />
+                    </BarChart>
+                </ResponsiveContainer>
+            </div>
           </div>
 
           {/* Line Chart - Trend by Day */}
