@@ -1,4 +1,4 @@
-'use client';
+"use client";
 import React, { useState, useEffect, useRef } from "react";
 import { auth, db } from "../lib/firebase";
 import { doc, getDoc, setDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
@@ -12,25 +12,14 @@ import { Signal } from "../lib/types";
 
 // Define CsvRow interface based on expected CSV headers
 interface CsvRow {
-  "Order Description"?: string;
-  "Order Partners Unique Internal Order ID"?: string;
-  "Order Recipient Name"?: string;
-  "Store Name"?: string;
-  "Job Assigned Driver First Name"?: string;
-  "Job Assigned Driver Last Name"?: string;
-  "Order Placed At Time"?: string;
-  "Job Picked Up At"?: string;
-  "Job Delivered At"?: string;
-  "Special Instructions"?: string;
-  "FleetShare Provider Name"?: string;
-  "FleetShare Provider Order ID"?: string;
-  "Order Grand Total Including Tax"?: string;
-  "Order Recipient Phone Number"?: string;
-  "Job Assigned Driver Phone Number"?: string | number;
-  "Driving Distance (KM)"?: string | number;
+  [key: string]: any;
   delay?: number; // Optional delay property
 }
 
+function getCol(row: CsvRow, header: string): any {
+  const key = Object.keys(row).find(k => k.trim().toUpperCase() === header.toUpperCase());
+  return key ? row[key] : undefined;
+}
 
 export default function Dashboard() {
   const [userName, setUserName] = useState<string | null>(null);
@@ -102,43 +91,74 @@ export default function Dashboard() {
       skipEmptyLines: true,
       transformHeader: (h) => h.trim(),
       complete: async (results) => {
-        const lateOrders: Signal[] = results.data.filter((row: CsvRow) => {
-          const placed = new Date(row["Order Placed At Time"]).getTime();
-          const delivered = new Date(row["Job Delivered At"]).getTime();
+
+        const lateOrders: Signal[] = (results.data as any[]).filter((row: any) => {
+          const cleanRow: CsvRow = {};
+          for (const key in row) {
+            if (Object.prototype.hasOwnProperty.call(row, key)) {
+              cleanRow[key.trim()] = row[key];
+            }
+          }
+          const placed = new Date(cleanRow["Order Placed At Time"]).getTime();
+          const delivered = new Date(cleanRow["Job Delivered At"]).getTime();
           if (isNaN(placed) || isNaN(delivered)) return false;
           const delay = Math.floor((delivered - placed) / 60000);
           row.delay = delay;
           return delay >= 66;
-        }).map((row: CsvRow): Signal => {
-          const cleanId = row["Order Description"] ? row["Order Description"].replace('#', '').trim() : row["Order Partners Unique Internal Order ID"];
+        }).map((row: any): Signal => {
+          const cleanRow: CsvRow = {};
+          for (const key in row) {
+            if (Object.prototype.hasOwnProperty.call(row, key)) {
+              cleanRow[key.trim()] = row[key];
+            }
+          }
+
+          const cleanId = (cleanRow["Order Description"] || cleanRow["Order Partners Unique Internal Order ID"] || "").replace('#', '').trim();
           
-          let platform = "САЙТ/КОЛ ЦЕНТЪР";
-          let paymentMethod = "неизвестен";
-          const instr = row["Special Instructions"] || "";
-          if (instr.includes(":")) platform = instr.split(":")[0].toUpperCase();
-          if (instr.includes("CASH")) paymentMethod = "в брой";
-          if (instr.includes("ONLINE_PAY")) paymentMethod = "с карта";
-          
-          const glovoProvider = row["FleetShare Provider Name"];
-          const glovoOrderId = glovoProvider ? row["FleetShare Provider Order ID"] : null;
+          // 1. Get Special Instructions
+      const instr = String(cleanRow["Special Instructions"] || "").toUpperCase();
+      let platform = "САЙТ/КОЛ ЦЕНТЪР";
+      if (instr.includes(":")) platform = instr.split(":")[0];
+      
+      // 2. Determine Payment Method (Check dedicated column first, fallback to instructions)
+      let paymentMethod = "неизвестно";
+      const explicitPayment = String(getCol(cleanRow, "Payment Method") || "").toUpperCase();
+      
+      if (explicitPayment.includes("CASH")) {
+        paymentMethod = "в брой";
+      } else if (explicitPayment.includes("CARD")) {
+        paymentMethod = "с карта";
+      } else if (instr.includes("CASH")) {
+        paymentMethod = "в брой";
+      } else if (instr.includes("ONLINE_PAY")) {
+        paymentMethod = "с карта";
+      }
+        
+          const glovoProvider = cleanRow["FleetShare Provider Name"];
+          const glovoOrderId = glovoProvider ? cleanRow["FleetShare Provider Order ID"] : null;
+        
+          const orderValueRaw = cleanRow["Order Grand Total Including Tax"] || "0";
+          const clientPhone = cleanRow["Order Recipient Phone Number"] ? String(cleanRow["Order Recipient Phone Number"]) : "";
+          const driverPhone = cleanRow["Job Assigned Driver Phone Number"] ? String(cleanRow["Job Assigned Driver Phone Number"]).replace('.0', '') : "";
+          const distance = cleanRow["Driving Distance (KM)"] ? String(cleanRow["Driving Distance (KM)"]) : "";
 
           return {
             id: cleanId || "Липсва",
-            customer: row["Order Recipient Name"] || "Липсва",
-            store: row["Store Name"] || "Липсва",
-            driver: `${row["Job Assigned Driver First Name"] || ''} ${row["Job Assigned Driver Last Name"] || ''}`.trim() || "Липсва",
-            placedAt: row["Order Placed At Time"] || "-",
-            pickedUpAt: row["Job Picked Up At"] || "-",
-            deliveredAt: row["Job Delivered At"] || "-",
-            delay: row.delay || 0,
+            customer: cleanRow["Order Recipient Name"] || "Липсва",
+            store: cleanRow["Store Name"] || "Липсва",
+            driver: `${cleanRow["Job Assigned Driver First Name"] || ''} ${cleanRow["Job Assigned Driver Last Name"] || ''}`.trim() || "Липсва",
+            placedAt: cleanRow["Order Placed At Time"] || "-",
+            pickedUpAt: cleanRow["Job Picked Up At"] || "-",
+            deliveredAt: cleanRow["Job Delivered At"] || "-",
+            delay: row.delay,
             createdAt: new Date().toISOString(),
-            platform: platform,
-            paymentMethod: paymentMethod,
-            glovoOrderId: glovoOrderId,
-            orderValue: parseFloat(row["Order Grand Total Including Tax"] || "0"),
-            clientPhone: row["Order Recipient Phone Number"] || "-",
-            driverPhone: row["Job Assigned Driver Phone Number"] ? String(row["Job Assigned Driver Phone Number"]).replace('.0', '') : "-",
-            distance: row["Driving Distance (KM)"] || "-"
+            platform,
+            paymentMethod,
+            glovoOrderId,
+            orderValue: parseFloat(orderValueRaw) || 0,
+            clientPhone: clientPhone,
+            driverPhone: driverPhone,
+            distance: distance
           };
         });
 
@@ -238,7 +258,9 @@ export default function Dashboard() {
                   <span className="text-lg text-slate-600 font-semibold w-full sm:w-auto text-left sm:text-center flex items-center justify-start sm:justify-center gap-2">
                     Поръчка #{order.id}
                     {order.glovoOrderId && (
-                      <span title="Glovo Delivery" className="bg-orange-500 text-white w-6 h-6 flex items-center justify-center rounded-full font-black text-xs shadow-md">Г</span>
+                      <span className="bg-orange-500 text-white text-[10px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider shadow-sm">
+                        GLOVO
+                      </span>
                     )}
                   </span>
                   <div className="w-full sm:w-auto flex justify-start sm:justify-end items-center gap-4 relative z-10">

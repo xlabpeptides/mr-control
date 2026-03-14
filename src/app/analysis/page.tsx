@@ -10,16 +10,23 @@ import { ArrowLeft } from 'lucide-react';
 
 const COLORS = { blue: '#3b82f6', orange: '#f97316', indigo: '#6366f1' };
 
-interface Signal {
+export interface Signal {
   id: string;
-  customer: string;
-  store: string;
-  driver: string;
-  placedAt: string;
-  pickedUpAt: string;
-  deliveredAt: string;
-  delay: number;
-  createdAt: string;
+  customer: string | any;
+  store: string | any;
+  driver: string | any;
+  placedAt: string | any;
+  pickedUpAt: string | any;
+  deliveredAt: string | any;
+  delay: number | any;
+  createdAt: string | any;
+  platform?: string | any;
+  paymentMethod?: string | any;
+  glovoOrderId?: string | number | null | any;
+  orderValue?: number | string | any;
+  clientPhone?: string | any;
+  driverPhone?: string | any;
+  distance?: string | number | any;
 }
 
 export default function AnalysisPage() {

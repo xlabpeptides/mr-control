@@ -19,6 +19,26 @@ export default function OrderDetailModal({ order, onClose, onDelete, isAdmin }: 
   const driverType = order.glovoOrderId ? "доставчик на Glovo" : `наш доставчик (${order.driver})`;
   const reportText = `Поръчка #${order.id} е направена през ${order.platform || 'САЙТ'} и е заплатена ${order.paymentMethod || 'неизвестно'}, като доставката е извършена от ${driverType} в рамките на ${order.delay} минути. Стойността на поръчката е ${order.orderValue ? order.orderValue.toFixed(2) : "0.00"} €.`;
 
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(reportText);
+      alert("Текстът е копиран!");
+    } catch (err) {
+      // Fallback for IDX iframe preview
+      const textArea = document.createElement("textarea");
+      textArea.value = reportText;
+      document.body.appendChild(textArea);
+      textArea.select();
+      try {
+        document.execCommand('copy');
+        alert("Текстът е копиран (резервен метод)!");
+      } catch (e) {
+        alert("Грешка! Моля, маркирайте и копирайте ръчно.");
+      }
+      document.body.removeChild(textArea);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
       <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] relative z-[101]">
@@ -72,28 +92,34 @@ export default function OrderDetailModal({ order, onClose, onDelete, isAdmin }: 
             </div>
           </div>
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center text-sm font-medium text-slate-600 mb-6 bg-slate-50 p-4 rounded-xl border border-slate-100 gap-4">
-            <div className="flex flex-col">
-              <p>Клиент: <span className="font-bold text-slate-900">{order.customer}</span></p>
-              {order.clientPhone !== "-" && <p className="text-blue-600 font-bold mt-1">📞 {order.clientPhone}</p>}
-              {order.distance !== "-" && <p className="text-xs text-slate-500 mt-1">🛣️ Разстояние: {order.distance} км</p>}
-            </div>
-            <div className="flex flex-col text-left sm:text-right w-full sm:w-auto mt-2 sm:mt-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200">
-              <p>Шофьор: <span className="font-bold text-slate-900">{order.driver}</span></p>
-              {order.driverPhone !== "-" && <p className="text-blue-600 font-bold mt-1">📱 {order.driverPhone}</p>}
-              {order.glovoOrderId && (
-                <span className="text-xs font-bold text-orange-600 bg-orange-100 px-2 py-1 rounded-md mt-2 border border-orange-200 inline-block w-fit sm:self-end">
-                  Глово #{order.glovoOrderId}
-                </span>
-              )}
-            </div>
+      <div className="flex flex-col">
+        <p>Клиент: <span className="font-bold text-slate-900">{order.customer}</span></p>
+        {order.clientPhone && order.clientPhone !== "undefined" && order.clientPhone.trim() !== "" && (
+          <p className="text-blue-600 font-bold mt-1">📞 {order.clientPhone}</p>
+        )}
+        {order.distance && order.distance !== "undefined" && order.distance.toString().trim() !== "" && (
+          <p className="text-xs text-slate-500 mt-1">🛣️ Разстояние: {order.distance} км</p>
+        )}
+      </div>
+      <div className="flex flex-col text-left sm:text-right w-full sm:w-auto mt-2 sm:mt-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200">
+        <p>Шофьор: <span className="font-bold text-slate-900">{order.driver}</span></p>
+        {order.driverPhone && order.driverPhone !== "undefined" && order.driverPhone.trim() !== "" && (
+          <p className="text-blue-600 font-bold mt-1">📱 {order.driverPhone}</p>
+        )}
+        {order.glovoOrderId && (
+          <div className="mt-2 text-xs font-bold text-orange-600 bg-orange-100 px-3 py-1 rounded-md border border-orange-200 inline-block w-fit sm:self-end shadow-sm">
+            Glovo поръчка #{order.glovoOrderId}
           </div>
+        )}
+      </div>
+    </div>
           <div className="w-full bg-red-500 text-white text-center py-4 rounded-xl font-black text-xl shadow-lg shadow-red-500/30 flex justify-center items-center gap-2">
             <Clock size={24} /> Общо закъснение: {order.delay} мин
           </div>
           <div className="mt-8 mb-6 bg-blue-50 border border-blue-200 rounded-xl p-4 relative">
             <p className="text-xs font-black text-blue-700 uppercase mb-2">Готов текст за портала:</p>
             <p className="text-sm text-slate-700 font-medium pr-10 italic">{reportText}</p>
-            <button onClick={() => { navigator.clipboard.writeText(reportText); alert("Копирано!"); }} className="absolute top-4 right-4 text-blue-600 hover:bg-blue-200 p-2 rounded-lg bg-white shadow-sm" title="Копирай">
+            <button onClick={handleCopy} className="absolute top-4 right-4 text-blue-600 hover:bg-blue-200 p-2 rounded-lg bg-white shadow-sm" title="Копирай">
               <Copy size={20} />
             </button>
           </div>

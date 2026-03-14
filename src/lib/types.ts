@@ -1,18 +1,18 @@
 export interface Signal {
   id: string;
-  customer: string;
-  store: string;
-  driver: string;
-  placedAt: string;
-  pickedUpAt: string;
-  deliveredAt: string;
-  delay: number;
-  createdAt: string;
-  platform?: string;
-  paymentMethod?: string;
-  glovoOrderId?: string | null | number;
-  orderValue?: number;
-  clientPhone?: string;
-  driverPhone?: string;
-  distance?: string | number;
+  customer: string | any;
+  store: string | any;
+  driver: string | any;
+  placedAt: string | any;
+  pickedUpAt: string | any;
+  deliveredAt: string | any;
+  delay: number | any;
+  createdAt: string | any;
+  platform?: string | any;
+  paymentMethod?: string | any;
+  glovoOrderId?: string | number | null | any;
+  orderValue?: number | string | any;
+  clientPhone?: string | any;
+  driverPhone?: string | any;
+  distance?: string | number | any;
 }
