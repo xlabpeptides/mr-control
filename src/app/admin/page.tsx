@@ -26,23 +26,6 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const router = useRouter();
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        const userRef = doc(db, 'users', user.uid);
-        const userSnap = await getDoc(userRef);
-        if (userSnap.exists() && (userSnap.data().role === 'Администратор' || user.email === 'e.georgiev@mrpizza.bg')) {
-          fetchUsers();
-        } else {
-          router.push('/');
-        }
-      } else {
-        router.push('/login');
-      }
-    });
-    return () => unsubscribe();
-  }, [router]);
-
   const fetchUsers = async () => {
     setLoading(true);
     const usersCollection = collection(db, 'users');
@@ -67,6 +50,23 @@ export default function AdminPage() {
     setUsers(usersList);
     setLoading(false);
   };
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        const userRef = doc(db, 'users', user.uid);
+        const userSnap = await getDoc(userRef);
+        if (userSnap.exists() && (userSnap.data().role === 'Администратор' || user.email === 'e.georgiev@mrpizza.bg')) {
+          fetchUsers();
+        } else {
+          router.push('/');
+        }
+      } else {
+        router.push('/login');
+      }
+    });
+    return () => unsubscribe();
+  }, [router]);
 
   const handleUserUpdate = <K extends keyof User>(userId: string, field: K, value: User[K]) => {
     setUsers(users.map(user => user.id === userId ? { ...user, [field]: value } : user));

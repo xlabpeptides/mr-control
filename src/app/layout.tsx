@@ -7,8 +7,8 @@ export const metadata = {
   title: "Mr. Control",
   description: "Система за управление и анализ на сигнали",
   icons: {
-    icon: "/Logo.png",
-    apple: "/Logo.png"
+    icon: "/icon.png",
+    apple: "/icon.png"
   }
 };
 

@@ -60,15 +60,9 @@ export default function Dashboard() {
   const deleteSignal = async (id: string) => {
     console.log("Delete triggered directly for ID:", id);
     try {
-      // 1. Delete from Firestore immediately
       await deleteDoc(doc(db, "signals", id));
-      
-      // 2. Update local state to remove the row
       setSignals(prev => prev.filter(s => s.id !== id));
-      
-      // 3. Close the modal automatically
       setSelectedOrder(null);
-      
     } catch (err) {
       console.error("Delete failed", err);
       alert("Грешка при изтриване на сигнала от базата данни.");
@@ -93,7 +87,7 @@ export default function Dashboard() {
           row.delay = delay;
           return delay >= 66;
         }).map((row: any) => {
-          let cleanId = row["Order Description"] ? row["Order Description"].replace('#', '').trim() : row["Order Partners Unique Internal Order ID"];
+          const cleanId = row["Order Description"] ? row["Order Description"].replace('#', '').trim() : row["Order Partners Unique Internal Order ID"];
           return {
             id: cleanId || "Липсва",
             customer: row["Order Recipient Name"] || "Липсва",
@@ -121,8 +115,6 @@ export default function Dashboard() {
   const todayStr = new Date().toISOString().split('T')[0];
   
   const filteredSignals = signals.filter(s => {
-    // If the signal was created today, it is active. Otherwise, it is archive.
-    // Older signals without createdAt fallback to archive.
     const isToday = s.createdAt && s.createdAt.startsWith(todayStr);
     const matchView = viewMode === "active" ? isToday : !isToday;
     
@@ -131,7 +123,6 @@ export default function Dashboard() {
     
     return matchView && matchStore && matchDate;
   }).sort((a, b) => {
-    // Sort descending by actual order time
     const timeA = new Date(a.placedAt).getTime();
     const timeB = new Date(b.placedAt).getTime();
     return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
@@ -145,12 +136,12 @@ export default function Dashboard() {
       ) : (
         <div className="mt-10">
           <div 
-            className="mb-10 p-10 border-2 border-dashed border-blue-400 rounded-3xl bg-white/30 backdrop-blur-xl flex flex-col items-center justify-center cursor-pointer hover:bg-white/40 transition-all shadow-lg"
+            className="relative z-0 mb-10 p-6 sm:p-10 border-2 border-dashed border-blue-400 rounded-3xl bg-white/30 backdrop-blur-xl flex flex-col items-center justify-center cursor-pointer hover:bg-white/40 transition-all shadow-lg"
             onClick={() => fileInputRef.current?.click()}
           >
             <UploadCloud className="w-16 h-16 text-blue-600 mb-4 drop-shadow-md" />
-            <h3 className="text-2xl font-bold text-slate-800">Кликни за качване на CSV репорт</h3>
-            <p className="text-slate-600 mt-2 font-medium">Системата ще филтрира закъснения над 66 минути</p>
+            <h3 className="text-xl sm:text-2xl font-bold text-slate-800 text-center">Кликни за качване на CSV репорт</h3>
+            <p className="text-slate-600 mt-2 font-medium">Системата ще филтрира закъснения над 65+ минути</p>
             <input type="file" accept=".csv" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
           </div>
 
@@ -198,15 +189,15 @@ export default function Dashboard() {
                 <div 
                   key={idx} 
                   onClick={() => setSelectedOrder(order)}
-                  className="bg-white/50 odd:bg-white/30 hover:bg-white/80 transition-all duration-300 transform hover:-translate-y-1 hover:scale-[1.01] hover:shadow-xl cursor-pointer rounded-2xl p-5 mb-4 flex justify-between items-center border border-white/40 group relative"
+                  className="bg-white/50 odd:bg-white/30 hover:bg-white/80 transition-all duration-300 transform hover:-translate-y-1 hover:scale-[1.01] hover:shadow-xl cursor-pointer rounded-2xl p-5 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-white/40 group relative"
                 >
-                  <span className="text-lg font-bold text-slate-700 w-1/3">
+                  <span className="text-lg font-bold text-slate-700 w-full sm:w-auto">
                     Обект: {order.store} | {order.placedAt.split(' ')[0]}
                   </span>
-                  <span className="text-lg text-slate-600 font-semibold w-1/3 text-center">
+                  <span className="text-lg text-slate-600 w-full sm:w-auto text-left sm:text-center font-bold">
                     Поръчка #{order.id}
                   </span>
-                  <div className="w-1/3 flex justify-end items-center gap-4 relative z-10">
+                  <div className="w-full sm:w-auto flex justify-start sm:justify-end items-center gap-4 relative z-10">
                     <span className="bg-red-500 text-white px-5 py-2 rounded-full font-extrabold shadow-lg">
                       {order.delay} мин
                     </span>
@@ -217,7 +208,7 @@ export default function Dashboard() {
           )}
         </div>
       )}
-      {selectedOrder && <OrderDetailModal order={selectedOrder} onClose={() => setSelectedOrder(null)} onDelete={(id) => deleteSignal(id)} isAdmin={isAdmin} />}
+      {selectedOrder && <OrderDetailModal order={selectedOrder} onClose={() => setSelectedOrder(null)} onDelete={deleteSignal} isAdmin={isAdmin} />}
     </>
   );
 }

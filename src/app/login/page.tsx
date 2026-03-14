@@ -20,8 +20,12 @@ export default function LoginPage() {
     try {
       await signInWithEmailAndPassword(auth, email, password);
       router.push('/');
-    } catch (error: any) {
-      setError(error.message);
+    } catch (error: unknown) {
+        if (error instanceof Error) {
+            setError(error.message);
+        } else {
+            setError('An unexpected error occurred');
+        }
     } finally {
       setIsLoading(false);
     }
@@ -34,6 +38,12 @@ export default function LoginPage() {
           onSubmit={handleLogin}
           className="backdrop-blur-3xl bg-white/30 border border-white/50 rounded-[3rem] p-10 shadow-2xl"
         >
+          <div className="flex flex-col items-center justify-center mb-8">
+            <img src="/bez-fon.webp" alt="Mr. Control" className="h-24 w-auto drop-shadow-xl mb-3 hover:scale-105 transition-transform" />
+            <p className="text-sm font-semibold text-slate-500 uppercase tracking-widest">
+              Приложение на <span className="text-red-600 font-black">Mr. Pizza</span>
+            </p>
+          </div>
           <div className="text-center mb-10">
             <h1 className="text-4xl font-bold text-slate-800">Вход</h1>
             <p className="text-slate-600 mt-2">Добре дошъл отново в Mr. Control</p>

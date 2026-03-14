@@ -10,9 +10,21 @@ import { ArrowLeft } from 'lucide-react';
 
 const COLORS = { blue: '#3b82f6', orange: '#f97316', indigo: '#6366f1' };
 
+interface Signal {
+  id: string;
+  customer: string;
+  store: string;
+  driver: string;
+  placedAt: string;
+  pickedUpAt: string;
+  deliveredAt: string;
+  delay: number;
+  createdAt: string;
+}
+
 export default function AnalysisPage() {
   const [userName, setUserName] = useState<string | null>(null);
-  const [signals, setSignals] = useState<any[]>([]);
+  const [signals, setSignals] = useState<Signal[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -26,7 +38,7 @@ export default function AnalysisPage() {
           } else {
             setUserName(user.email);
           }
-        } catch (err) {
+        } catch {
           setUserName(user.email);
         }
       } else {
@@ -41,7 +53,7 @@ export default function AnalysisPage() {
       try {
         const signalsCollection = collection(db, 'signals');
         const signalsSnapshot = await getDocs(signalsCollection);
-        const signalsList = signalsSnapshot.docs.map(doc => doc.data());
+        const signalsList = signalsSnapshot.docs.map(doc => doc.data() as Signal);
         setSignals(signalsList);
       } catch (error) {
         console.error("Error fetching signals: ", error);
@@ -55,7 +67,7 @@ export default function AnalysisPage() {
   const signalsByStore = signals.reduce((acc, signal) => {
     acc[signal.store] = (acc[signal.store] || 0) + 1;
     return acc;
-  }, {});
+  }, {} as Record<string, number>);
   const chartDataByStore = Object.keys(signalsByStore).map(store => ({ name: store, 'Брой сигнали': signalsByStore[store] })).sort((a, b) => b['Брой сигнали'] - a['Брой сигнали']);
 
   const signalsByDriver = signals.reduce((acc, signal) => {
@@ -63,14 +75,14 @@ export default function AnalysisPage() {
         acc[signal.driver] = (acc[signal.driver] || 0) + 1;
     }
     return acc;
-  }, {});
+  }, {} as Record<string, number>);
   const chartDataByDriver = Object.keys(signalsByDriver).map(driver => ({ name: driver, value: signalsByDriver[driver] })).sort((a, b) => a.value - b.value).slice(0, 5);
 
   const signalsByDay = signals.reduce((acc, signal) => {
     const date = new Date(signal.placedAt).toLocaleDateString('bg-BG');
     acc[date] = (acc[date] || 0) + 1;
     return acc;
-  }, {});
+  }, {} as Record<string, number>);
   
   const last7Days = [...Array(7)].map((_, i) => {
       const d = new Date();
