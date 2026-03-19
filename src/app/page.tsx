@@ -206,6 +206,8 @@ export default function Dashboard() {
           skipEmptyLines: true,
           complete: (results) => {
             const kitchenMap: any = {};
+            
+            // 1. Group all kitchen records by receipt number (since they repeat daily)
             (results.data as any[]).forEach((row: any) => {
               const cleanRow: any = {};
               for (const key in row) {
@@ -215,24 +217,61 @@ export default function Dashboard() {
               }
               
               const receiptNo = String(cleanRow["Касовата бележка №"] || "").trim();
-              if (receiptNo && !kitchenMap[receiptNo]) {
-                const pStart = cleanRow["Време за печат за доставка"] || "-";
-                const pEnd = cleanRow["Време за приключване на готвене"] || "-";
-                const cTake = cleanRow["Време за изпращане"] || "-";
-                
-                kitchenMap[receiptNo] = {
-                  prepStart: pStart,
-                  prepEnd: pEnd,
-                  courierTake: cTake,
-                  prepDuration: getMinutes(pStart, pEnd),
-                  waitDuration: getMinutes(pEnd, cTake)
-                };
+              if (receiptNo) {
+                if (!kitchenMap[receiptNo]) kitchenMap[receiptNo] = [];
+                kitchenMap[receiptNo].push({
+                  prepStart: cleanRow["Време за печат за доставка"] || "-",
+                  prepEnd: cleanRow["Време за приключване на готвене"] || "-",
+                  courierTake: cleanRow["Време за изпращане"] || "-"
+                });
               }
             });
 
-            setAllSignals((prev: any[]) => prev.map(sig => kitchenMap[sig.id] ? { ...sig, ...kitchenMap[sig.id] } : sig));
-            setFilteredSignals((prev: any[]) => prev.map(sig => kitchenMap[sig.id] ? { ...sig, ...kitchenMap[sig.id] } : sig));
-            alert("Данните от кухнята (Syrve) са обединени успешно!");
+            // 2. Smart inject matching the exact day/time
+            const injectKitchenData = (prevSignals: any[]) => {
+                const updatedSignals = prevSignals.map(sig => {
+                    const matches = kitchenMap[sig.id];
+                    if (!matches) return sig;
+
+                    // Smart matching: find the kitchen record closest to order time
+                    let bestMatch = matches[0];
+                    let minDiff = Infinity;
+                    const sigTime = new Date(sig.placedAt || sig.createdAt).getTime();
+
+                    matches.forEach((m: any) => {
+                      const kTime = new Date(m.prepStart).getTime();
+                      const diff = Math.abs(sigTime - kTime);
+                      if (diff < minDiff) {
+                        minDiff = diff;
+                        bestMatch = m;
+                      }
+                    });
+
+                    const updatedSig = { 
+                      ...sig, 
+                      prepStart: bestMatch.prepStart, 
+                      prepEnd: bestMatch.prepEnd, 
+                      courierTake: bestMatch.courierTake, 
+                      prepDuration: getMinutes(bestMatch.prepStart, bestMatch.prepEnd), 
+                      waitDuration: getMinutes(bestMatch.prepEnd, bestMatch.courierTake) 
+                    };
+
+                    // PERSISTENCE: Save the enriched signal back to Firebase
+                    const sigRef = doc(db, "signals", sig.id);
+                    setDoc(sigRef, updatedSig, { merge: true });
+                    
+                    return updatedSig;
+                });
+
+                return updatedSignals;
+            };
+
+            setAllSignals(prev => {
+                const updated = injectKitchenData(prev);
+                setFilteredSignals(updated);
+                return updated;
+            });
+            alert("Данните от кухнята (Syrve) са анализирани и обединени по точен час!");
           }
         });
       } catch (error) {
