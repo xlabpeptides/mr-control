@@ -15,4 +15,9 @@ export interface Signal {
   clientPhone?: string | any;
   driverPhone?: string | any;
   distance?: string | number | any;
+  prepStart?: string | any;
+  prepEnd?: string | any;
+  courierTake?: string | any;
+  prepDuration?: number | string | any;
+  waitDuration?: number | string | any;
 }

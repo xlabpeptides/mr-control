@@ -17,7 +17,12 @@ export default function OrderDetailModal({ order, onClose, onDelete, isAdmin }: 
   const deliveryTime = calculateDiff(order.pickedUpAt, order.deliveredAt);
 
   const driverType = order.glovoOrderId ? "доставчик на Glovo" : `наш доставчик (${order.driver})`;
-  const reportText = `Поръчка #${order.id} е направена през ${order.platform || 'САЙТ'} и е заплатена ${order.paymentMethod || 'неизвестно'}, като доставката е извършена от ${driverType} в рамките на ${order.delay} минути. Стойността на поръчката е ${order.orderValue ? order.orderValue.toFixed(2) : "0.00"} €.`;
+  
+  const kitchenText = (order.prepStart && order.prepStart !== "-") 
+    ? ` Готвенето е започнало в ${order.prepStart.split(' ')[1]}, приключило е за ${order.prepDuration} минути и поръчката е чакала куриер ${order.waitDuration} минути, преди да бъде взета в ${order.courierTake?.split(' ')[1] || 'неизвестно'}.` 
+    : "";
+  
+  const reportText = `Поръчка #${order.id} е направена през ${order.platform || 'САЙТ/КОЛ ЦЕНТЪР'} и е заплатена ${order.paymentMethod || '[в брой / с карта]'}, като доставката е извършена от ${driverType} в рамките на общо ${order.delay} минути. Стойността на поръчката е ${order.orderValue ? order.orderValue.toFixed(2) : "0.00"} €.${kitchenText}`;
 
   const handleCopy = async () => {
     try {
@@ -91,6 +96,40 @@ export default function OrderDetailModal({ order, onClose, onDelete, isAdmin }: 
               </div>
             </div>
           </div>
+
+          {order.prepStart && order.prepStart !== "-" && (
+            <div className="mb-6 bg-orange-50/50 p-4 rounded-xl border border-orange-100 flex flex-col gap-3 shadow-inner">
+              <p className="text-xs font-black text-orange-800 uppercase tracking-wider mb-1">Хронология от Кухнята (Syrve)</p>
+              
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-2 w-full">
+                
+                <div className="bg-white px-3 py-2 rounded-lg shadow-sm border border-orange-100 flex-1 w-full text-center">
+                  <span className="text-orange-500 block text-[10px] uppercase font-bold">Приета в кухня</span> 
+                  <span className="font-bold text-slate-800">{order.prepStart.split(' ')[1] || order.prepStart}</span>
+                </div>
+
+                <div className="flex items-center justify-center text-[10px] font-black text-orange-600 bg-orange-100 px-2 py-1 rounded-full whitespace-nowrap">
+                  {order.prepDuration} мин готвене ➔
+                </div>
+
+                <div className="bg-white px-3 py-2 rounded-lg shadow-sm border border-orange-100 flex-1 w-full text-center">
+                  <span className="text-orange-500 block text-[10px] uppercase font-bold">Сготвена</span> 
+                  <span className="font-bold text-slate-800">{order.prepEnd?.split(' ')[1] || order.prepEnd}</span>
+                </div>
+
+                <div className="flex items-center justify-center text-[10px] font-black text-red-600 bg-red-100 px-2 py-1 rounded-full whitespace-nowrap">
+                  {order.waitDuration} мин чакане ➔
+                </div>
+
+                <div className="bg-white px-3 py-2 rounded-lg shadow-sm border border-orange-100 flex-1 w-full text-center">
+                  <span className="text-orange-500 block text-[10px] uppercase font-bold">Взета от Куриер</span> 
+                  <span className="font-bold text-slate-800">{order.courierTake?.split(' ')[1] || order.courierTake}</span>
+                </div>
+
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center text-sm font-medium text-slate-600 mb-6 bg-slate-50 p-4 rounded-xl border border-slate-100 gap-4">
       <div className="flex flex-col">
         <p>Клиент: <span className="font-bold text-slate-900">{order.customer}</span></p>

@@ -1,5 +1,6 @@
 "use client";
 import React, { useState, useEffect, useRef } from "react";
+import * as XLSX from 'xlsx';
 import { auth, db } from "../lib/firebase";
 import { doc, getDoc, setDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
@@ -24,7 +25,8 @@ function getCol(row: CsvRow, header: string): any {
 export default function Dashboard() {
   const [userName, setUserName] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [signals, setSignals] = useState<Signal[]>([]);
+  const [allSignals, setAllSignals] = useState<Signal[]>([]);
+  const [filteredSignals, setFilteredSignals] = useState<Signal[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<Signal | null>(null);
   const [filterStore, setFilterStore] = useState("");
@@ -63,7 +65,9 @@ export default function Dashboard() {
     try {
       const querySnapshot = await getDocs(collection(db, "signals"));
       const data = querySnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id })) as Signal[];
-      setSignals(data);
+      setAllSignals(data);
+      // Initialize filtered signals with all signals
+      setFilteredSignals(data); 
     } finally {
       setIsProcessing(false);
     }
@@ -73,7 +77,8 @@ export default function Dashboard() {
     console.log("Delete triggered directly for ID:", id);
     try {
       await deleteDoc(doc(db, "signals", id));
-      setSignals(prev => prev.filter(s => s.id !== id));
+      setAllSignals(prev => prev.filter(s => s.id !== id));
+      setFilteredSignals(prev => prev.filter(s => s.id !== id));
       setSelectedOrder(null);
     } catch (err) {
       console.error("Delete failed", err);
@@ -167,11 +172,82 @@ export default function Dashboard() {
     });
   };
 
-  const uniqueStores = Array.from(new Set(signals.map(s => s.store))).filter(Boolean);
+  const handleKitchenUpload = (e: any) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const data = new Uint8Array(event.target?.result as ArrayBuffer);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const text = XLSX.utils.sheet_to_csv(firstSheet);
+        
+        if (!text) return;
+        
+        const lines = text.split(String.fromCharCode(10));
+        const headerIndex = lines.findIndex(line => line.includes('Касовата бележка №'));
+        if (headerIndex === -1) {
+          alert("Грешен формат! Не е открита колона 'Касовата бележка №'.");
+          return;
+        }
+        
+        const validCsvText = lines.slice(headerIndex).join(String.fromCharCode(10));
+
+        const getMinutes = (start: string, end: string) => {
+          if (!start || !end || start === "-" || end === "-") return "?";
+          const diff = Math.round((new Date(end).getTime() - new Date(start).getTime()) / 60000);
+          return isNaN(diff) ? "?" : diff;
+        };
+
+        Papa.parse(validCsvText, {
+          header: true,
+          skipEmptyLines: true,
+          complete: (results) => {
+            const kitchenMap: any = {};
+            (results.data as any[]).forEach((row: any) => {
+              const cleanRow: any = {};
+              for (const key in row) {
+                if (Object.prototype.hasOwnProperty.call(row, key)) {
+                  cleanRow[key.trim()] = row[key];
+                }
+              }
+              
+              const receiptNo = String(cleanRow["Касовата бележка №"] || "").trim();
+              if (receiptNo && !kitchenMap[receiptNo]) {
+                const pStart = cleanRow["Време за печат за доставка"] || "-";
+                const pEnd = cleanRow["Време за приключване на готвене"] || "-";
+                const cTake = cleanRow["Време за изпращане"] || "-";
+                
+                kitchenMap[receiptNo] = {
+                  prepStart: pStart,
+                  prepEnd: pEnd,
+                  courierTake: cTake,
+                  prepDuration: getMinutes(pStart, pEnd),
+                  waitDuration: getMinutes(pEnd, cTake)
+                };
+              }
+            });
+
+            setAllSignals((prev: any[]) => prev.map(sig => kitchenMap[sig.id] ? { ...sig, ...kitchenMap[sig.id] } : sig));
+            setFilteredSignals((prev: any[]) => prev.map(sig => kitchenMap[sig.id] ? { ...sig, ...kitchenMap[sig.id] } : sig));
+            alert("Данните от кухнята (Syrve) са обединени успешно!");
+          }
+        });
+      } catch (error) {
+        console.error("Error reading Excel:", error);
+        alert("Грешка при четене на Ексел файла.");
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  };
+
+  const uniqueStores = Array.from(new Set(allSignals.map(s => s.store))).filter(Boolean);
   
   const todayStr = new Date().toISOString().split('T')[0];
   
-  const filteredSignals = signals.filter(s => {
+  const currentFilteredSignals = allSignals.filter(s => {
     const isToday = s.createdAt && s.createdAt.startsWith(todayStr);
     const matchView = viewMode === "active" ? isToday : !isToday;
     
@@ -192,17 +268,18 @@ export default function Dashboard() {
         <div className="flex justify-center items-center min-h-[60vh]"><PizzaLoader /></div>
       ) : (
         <div className="mt-10">
-          <div 
-            className="relative z-0 mb-10 p-6 sm:p-10 border-2 border-dashed border-blue-400 rounded-3xl bg-white/30 backdrop-blur-xl flex flex-col items-center justify-center cursor-pointer hover:bg-white/40 transition-all shadow-lg"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <UploadCloud className="w-16 h-16 text-blue-600 mb-4 drop-shadow-md" />
-            <h3 className="text-xl sm:text-2xl font-bold text-slate-800 text-center">Кликни за качване на CSV репорт</h3>
-            <p className="text-slate-600 mt-2 font-medium">Системата ще филтрира закъснения над 65+ минути</p>
-            <input type="file" accept=".csv" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
+          <div className="flex flex-col sm:flex-row gap-4 mb-8">
+            <label className="cursor-pointer bg-blue-600 text-white px-6 py-3 rounded-2xl shadow-lg shadow-blue-600/20 hover:bg-blue-700 hover:shadow-blue-600/40 hover:-translate-y-0.5 active:translate-y-0 transition-all font-bold text-center flex-1 border border-blue-500/50">
+              1. Качи Главен Репорт (Доставки)
+              <input type="file" accept=".csv" onChange={handleFileUpload} className="hidden" />
+            </label>
+            <label className="cursor-pointer bg-emerald-500 text-white px-6 py-3 rounded-2xl shadow-lg shadow-emerald-500/20 hover:bg-emerald-600 hover:shadow-emerald-500/40 hover:-translate-y-0.5 active:translate-y-0 transition-all font-bold text-center flex-1 border border-emerald-400/50">
+              2. Качи Справка (Кухня Syrve)
+              <input type="file" accept=".xlsx, .xls, .csv" onChange={handleKitchenUpload} className="hidden" />
+            </label>
           </div>
 
-          {(signals.length > 0) && (
+          {(allSignals.length > 0) && (
             <div className="bg-white/20 backdrop-blur-3xl rounded-3xl p-8 border border-white/60 shadow-2xl">
               <div className="flex flex-col md:flex-row gap-4 mb-8">
                 <div className="flex items-center bg-white/40 backdrop-blur-xl border border-white/60 rounded-2xl px-4 py-3 shadow-sm w-full md:w-1/3">
@@ -241,8 +318,8 @@ export default function Dashboard() {
                   Архив
                 </button>
               </div>
-              <h2 className="text-3xl font-extrabold text-slate-800 mb-6 drop-shadow-sm">Закъснели поръчки ({filteredSignals.length})</h2>
-              {filteredSignals.map((order, idx) => (
+              <h2 className="text-3xl font-extrabold text-slate-800 mb-6 drop-shadow-sm">Закъснели поръчки ({currentFilteredSignals.length})</h2>
+              {currentFilteredSignals.map((order, idx) => (
                 <div 
                   key={idx} 
                   onClick={() => setSelectedOrder(order)}
