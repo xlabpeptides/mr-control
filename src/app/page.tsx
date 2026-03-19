@@ -115,24 +115,20 @@ export default function Dashboard() {
 
           const cleanId = (cleanRow["Order Description"] || cleanRow["Order Partners Unique Internal Order ID"] || "").replace('#', '').trim();
           
-          // 1. Get Special Instructions
-      const instr = String(cleanRow["Special Instructions"] || "").toUpperCase();
-      let platform = "САЙТ/КОЛ ЦЕНТЪР";
-      if (instr.includes(":")) platform = instr.split(":")[0];
-      
-      // 2. Determine Payment Method (Check dedicated column first, fallback to instructions)
-      let paymentMethod = "неизвестно";
-      const explicitPayment = String(getCol(cleanRow, "Payment Method") || "").toUpperCase();
-      
-      if (explicitPayment.includes("CASH")) {
-        paymentMethod = "в брой";
-      } else if (explicitPayment.includes("CARD")) {
-        paymentMethod = "с карта";
-      } else if (instr.includes("CASH")) {
-        paymentMethod = "в брой";
-      } else if (instr.includes("ONLINE_PAY")) {
-        paymentMethod = "с карта";
-      }
+          const instr = String(cleanRow["Special Instructions"] || "").toUpperCase();
+          let platform = "САЙТ/КОЛ ЦЕНТЪР";
+          if (instr.includes(":")) platform = instr.split(":")[0];
+          
+          let paymentMethod = "";
+          if (instr.includes("CASH")) {
+            paymentMethod = "в брой";
+          } else if (instr.includes("ONLINE_PAY")) {
+            paymentMethod = "с карта";
+          } else if (platform === "САЙТ/КОЛ ЦЕНТЪР") {
+            paymentMethod = "[в брой / с карта]";
+          } else {
+            paymentMethod = "[неизвестно]";
+          }
         
           const glovoProvider = cleanRow["FleetShare Provider Name"];
           const glovoOrderId = glovoProvider ? cleanRow["FleetShare Provider Order ID"] : null;

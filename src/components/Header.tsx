@@ -73,29 +73,6 @@ export default function Header({ userName }: HeaderProps) {
     </>
   );
   
-  const mobileNavLinks = (
-    <>
-      <Link href="/" className="text-xl font-bold text-slate-800">
-        Начало
-      </Link>
-      {canViewAnalytics && (
-        <Link href="/analysis" className="text-xl font-bold text-slate-800">
-            Анализ
-        </Link>
-      )}
-      {canViewAccounting && (
-        <Link href="/accounting" className="text-xl font-bold text-slate-800">
-            Счетоводство
-        </Link>
-      )}
-      {canViewAdmin && (
-        <Link href="/admin" className="text-xl font-bold text-slate-800">
-          Админ
-        </Link>
-      )}
-    </>
-  );
-
   return (
     <>
       <header className="relative flex justify-between items-center mb-10 bg-white/20 backdrop-blur-3xl border border-white/50 p-4 rounded-[2rem] shadow-lg">
@@ -123,16 +100,20 @@ export default function Header({ userName }: HeaderProps) {
       </header>
 
       {isMenuOpen && (
-        <div className="fixed inset-x-0 top-16 z-[9999] max-w-sm mx-auto bg-white shadow-2xl rounded-2xl p-6 border border-slate-100 animate-in slide-in-from-top-4 duration-300">
-          <nav className="flex flex-col gap-4">
-            {mobileNavLinks}
-            <div className="border-t border-slate-200 pt-4 mt-4">
-                 <button onClick={handleLogout} className="text-xl font-bold text-slate-800 flex items-center gap-2">
-                    <LogOut size={22} />
-                    <span>Изход</span>
-                </button>
-            </div>
-          </nav>
+        <div className="absolute top-24 left-4 right-4 z-[9999] bg-slate-100/60 backdrop-blur-3xl shadow-[0_30px_60px_-15px_rgba(0,0,0,0.3)] rounded-[2.5rem] p-4 border border-white/60 flex flex-col gap-3 animate-in slide-in-from-top-4 duration-300">
+          <Link href="/" onClick={() => setIsMenuOpen(false)} className="block w-full text-center px-6 py-4 rounded-full bg-white/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_4px_10px_rgba(0,0,0,0.04)] text-slate-700 font-bold text-[17px] hover:bg-white/80 hover:shadow-[0_8px_20px_rgba(0,0,0,0.08)] hover:text-blue-700 active:scale-[0.97] transition-all">Начало</Link>
+          {canViewAnalytics && (
+            <Link href="/analysis" onClick={() => setIsMenuOpen(false)} className="block w-full text-center px-6 py-4 rounded-full bg-white/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_4px_10px_rgba(0,0,0,0.04)] text-slate-700 font-bold text-[17px] hover:bg-white/80 hover:shadow-[0_8px_20px_rgba(0,0,0,0.08)] hover:text-blue-700 active:scale-[0.97] transition-all">Анализ</Link>
+          )}
+          {canViewAccounting && (
+            <Link href="/accounting" onClick={() => setIsMenuOpen(false)} className="block w-full text-center px-6 py-4 rounded-full bg-white/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_4px_10px_rgba(0,0,0,0.04)] text-slate-700 font-bold text-[17px] hover:bg-white/80 hover:shadow-[0_8px_20px_rgba(0,0,0,0.08)] hover:text-blue-700 active:scale-[0.97] transition-all">Счетоводство</Link>
+          )}
+          {canViewAdmin && (
+            <Link href="/admin" onClick={() => setIsMenuOpen(false)} className="block w-full text-center px-6 py-4 rounded-full bg-white/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_4px_10px_rgba(0,0,0,0.04)] text-slate-700 font-bold text-[17px] hover:bg-white/80 hover:shadow-[0_8px_20px_rgba(0,0,0,0.08)] hover:text-blue-700 active:scale-[0.97] transition-all">Админ</Link>
+          )}
+          <button onClick={handleLogout} className="block w-full text-center px-6 py-4 rounded-full bg-red-50/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_4px_10px_rgba(0,0,0,0.04)] text-red-600 font-bold text-[17px] hover:bg-red-100 hover:shadow-[0_8px_20px_rgba(220,38,38,0.12)] active:scale-[0.97] transition-all mt-2">
+            Изход
+          </button>
         </div>
       )}
     </>
