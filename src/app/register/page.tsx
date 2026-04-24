@@ -28,7 +28,7 @@ export default function RegisterPage() {
         name: name,
         email: email,
         departments: [department], // Save as an array
-        role: "Потребител",
+        role: department, // Set role from department dropdown
         status: "pending"
       });
 
@@ -90,6 +90,7 @@ export default function RegisterPage() {
             >
               <option>Доставки</option>
               <option>Счетоводство</option>
+              <option>Контролинг</option>
             </select>
           </div>
 

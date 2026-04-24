@@ -30,9 +30,10 @@ export interface Signal {
 }
 
 export default function AnalysisPage() {
-  const [userName, setUserName] = useState<string | null>(null);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [loading, setLoading] = useState(true);
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const [userDepartments, setUserDepartments] = useState<string[]>([]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -40,13 +41,13 @@ export default function AnalysisPage() {
         try {
           const userRef = doc(db, "users", user.uid);
           const userSnap = await getDoc(userRef);
-          if (userSnap.exists() && userSnap.data().name) {
-            setUserName(userSnap.data().name);
-          } else {
-            setUserName(user.email);
-          }
-        } catch {
-          setUserName(user.email);
+          if (userSnap.exists()) {
+            const userData = userSnap.data();
+            setUserRole(userData.role || null);
+            setUserDepartments(userData.departments || []);
+          } 
+        } catch (error) {
+          console.error("Error fetching user data: ", error);
         }
       } else {
         window.location.href = "/login";
@@ -67,8 +68,8 @@ export default function AnalysisPage() {
       }
       setLoading(false);
     };
-    fetchSignals();
-  }, []);
+    if(userRole) fetchSignals(); // Fetch signals only after user role is determined
+  }, [userRole]);
 
   // Data Aggregation
   const signalsByStore = signals.reduce((acc, signal) => {
@@ -108,12 +109,12 @@ export default function AnalysisPage() {
   const mostProblematicStore = chartDataByStore.length > 0 ? chartDataByStore[0].name : 'N/A';
 
   if (loading) {
-    return <div className="w-full h-screen flex items-center justify-center"><Header userName={userName} /><p>Loading...</p></div>;
+    return <div className="w-full h-screen flex items-center justify-center"><p>Loading...</p></div>;
   }
 
   return (
     <div className="min-h-screen bg-gray-100 bg-[url('/bg-1.jpg')] bg-cover bg-center">
-      <Header userName={userName} />
+      <Header activeModule={null} setActiveModule={() => {}} userRole={userRole} userDepartments={userDepartments} />
       <main className="p-4 sm:p-6 md:p-10">
         <Link href="/" className="flex items-center gap-2 px-6 py-2 bg-white/50 backdrop-blur-md border border-white/60 rounded-full text-slate-800 font-bold hover:bg-white/80 transition-all mb-6 w-fit shadow-sm">
           <ArrowLeft size={20} /> Назад към Таблото
