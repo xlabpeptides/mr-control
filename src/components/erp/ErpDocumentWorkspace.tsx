@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { defaultSiteIdForScope, formatAuditEntryBg } from '@/lib/erp/catalog';
 import { useErp } from '@/lib/erp/context';
 import {
@@ -15,7 +15,17 @@ import {
   urlToBase64,
   type AiInvoiceParseResult,
 } from '@/lib/erp/geminiClient';
-import { matchOfferLineToCatalog } from '@/lib/erp/offerMatcher';
+import {
+  buildSupplierCreateInputFromDraft,
+  formatDateBg,
+  isTransportOrServiceDescription,
+  matchInvoiceLineToCatalogStrict,
+  matchSupplierFromInvoice,
+  normalizeEikDigits,
+  parseDateBgToIso,
+  reconcileParsedInvoiceWithState,
+  type UnknownSupplierDraft,
+} from '@/lib/erp/invoiceAiMapper';
 import type {
   ClaimDiscrepancyType,
   DocumentLineStatus,
@@ -37,7 +47,6 @@ import {
 import {
   ACCEPT_ALL_BUSINESS_DOCS,
   readUniversalBusinessDocument,
-  resolveSiteAndWarehouseFromText,
   selectSheetFromParsedDoc,
   type UniversalParsedDocument,
 } from '@/lib/erp/universalDocReader';
@@ -72,6 +81,11 @@ export type ErpWorkspaceDocKind =
 interface WorkspaceLineDraft {
   lineId: string;
   materialId: string;
+  vendorSkuCode?: string;
+  vendorDescription?: string;
+  vendorUnit?: string;
+  isServiceLine?: boolean;
+  lineTotalOverrideEur?: number;
   qty: number;
   qtyOrdered: number;
   qtyRemaining: number;
@@ -87,6 +101,124 @@ interface WorkspaceLineDraft {
   aiRawDescription?: string;
   aiConfidencePct?: number;
   aiMappingSaved?: boolean;
+}
+
+function ErpBgDateInput({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string;
+  onChange: (nextIso: string) => void;
+  disabled?: boolean;
+}) {
+  const [draftText, setDraftText] = useState<string>(() => formatDateBg(value));
+  const nativeDateRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setDraftText(formatDateBg(value));
+  }, [value]);
+
+  const handleTextChange = (raw: string) => {
+    // Позволяваме цифри, точки, наклонени черти и тирета; авто-поставяме точки при писане на цифри
+    const digitsOnly = raw.replace(/\D/g, '');
+    let formatted = raw;
+    if (/^\d+$/.test(raw) && digitsOnly.length <= 8) {
+      if (digitsOnly.length >= 5) {
+        formatted = `${digitsOnly.slice(0, 2)}.${digitsOnly.slice(2, 4)}.${digitsOnly.slice(4, 8)}`;
+      } else if (digitsOnly.length >= 3) {
+        formatted = `${digitsOnly.slice(0, 2)}.${digitsOnly.slice(2, 4)}`;
+      }
+    }
+    setDraftText(formatted);
+    const parsedIso = parseDateBgToIso(formatted);
+    if (parsedIso && formatted.trim().length >= 8) {
+      onChange(parsedIso);
+    }
+  };
+
+  const handleBlur = () => {
+    const parsedIso = parseDateBgToIso(draftText);
+    if (parsedIso) {
+      onChange(parsedIso);
+      setDraftText(formatDateBg(parsedIso));
+    } else {
+      setDraftText(formatDateBg(value));
+    }
+  };
+
+  return (
+    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+      <input
+        type="text"
+        inputMode="numeric"
+        placeholder="ДД.ММ.ГГГГ"
+        value={draftText}
+        disabled={disabled}
+        onChange={(e) => handleTextChange(e.target.value)}
+        onBlur={handleBlur}
+        style={{ paddingRight: 30, width: '100%' }}
+      />
+      {!disabled && (
+        <>
+          <button
+            type="button"
+            tabIndex={-1}
+            title="Избери дата от календар"
+            onClick={() => {
+              const el = nativeDateRef.current as (HTMLInputElement & { showPicker?: () => void }) | null;
+              if (!el) return;
+              if (typeof el.showPicker === 'function') {
+                try {
+                  el.showPicker();
+                  return;
+                } catch {
+                  // Fallback to focus/click
+                }
+              }
+              el.focus();
+              el.click();
+            }}
+            style={{
+              position: 'absolute',
+              right: 5,
+              border: 'none',
+              background: 'transparent',
+              color: '#64748b',
+              cursor: 'pointer',
+              padding: '2px 4px',
+              display: 'inline-flex',
+              alignItems: 'center',
+            }}
+          >
+            <ErpIcon name="calendar" size={14} />
+          </button>
+          <input
+            ref={nativeDateRef}
+            type="date"
+            tabIndex={-1}
+            aria-hidden="true"
+            value={parseDateBgToIso(value) || ''}
+            onChange={(e) => {
+              if (e.target.value) {
+                onChange(e.target.value);
+                setDraftText(formatDateBg(e.target.value));
+              }
+            }}
+            style={{
+              position: 'absolute',
+              width: 1,
+              height: 1,
+              opacity: 0,
+              pointerEvents: 'none',
+              right: 0,
+              bottom: 0,
+            }}
+          />
+        </>
+      )}
+    </div>
+  );
 }
 
 const DISCREPANCY_LABELS: Record<ClaimDiscrepancyType, string> = {
@@ -437,6 +569,8 @@ export function ErpDocumentWorkspace({
   const [aiReading, setAiReading] = useState<boolean>(false);
   const [aiParseResult, setAiParseResult] = useState<AiInvoiceParseResult | null>(null);
   const [aiParseError, setAiParseError] = useState<string | null>(null);
+  const [unknownSupplierDraft, setUnknownSupplierDraft] = useState<UnknownSupplierDraft | null>(null);
+  const [siteUnspecifiedWarning, setSiteUnspecifiedWarning] = useState<boolean>(false);
 
   const [docStatusLabel, setDocStatusLabel] = useState<string>(() => {
     if (isEditMode) {
@@ -778,10 +912,16 @@ export function ErpDocumentWorkspace({
     [state.scheduleStages, siteId]
   );
   const siteLevels = useMemo(() => activeSite?.levels || [], [activeSite]);
-  const linkedOrder = useMemo(
+  const rawLinkedOrder = useMemo(
     () => state.orders.find((o) => o.id === orderId) || null,
     [state.orders, orderId]
   );
+  // НИКОГА не свързваме и не показваме „Отклонение сверка“ спрямо чужда поръчка на друг доставчик!
+  const linkedOrder = useMemo(() => {
+    if (!rawLinkedOrder) return null;
+    if (!supplierId || rawLinkedOrder.supplierId !== supplierId) return null;
+    return rawLinkedOrder;
+  }, [rawLinkedOrder, supplierId]);
 
   const getStockQty = (whId: string, matId: string): number => {
     const bal = state.inventory.find((b) => b.warehouseId === whId && b.materialId === matId);
@@ -819,22 +959,30 @@ export function ErpDocumentWorkspace({
         kind === 'delivery' || kind === 'invoice'
           ? Number(line.qtyReceived || line.qty || 0)
           : Number(line.qty || 0);
-      const lineTotalEur = Number((effectiveQty * Number(line.unitPriceEur || 0)).toFixed(2));
+      const computedLineTotal = Number((effectiveQty * Number(line.unitPriceEur || 0)).toFixed(2));
+      const lineTotalEur =
+        line.lineTotalOverrideEur !== undefined &&
+        Math.abs(line.lineTotalOverrideEur - computedLineTotal) <= 0.05
+          ? Number(line.lineTotalOverrideEur.toFixed(2))
+          : computedLineTotal;
       const ordItem = linkedOrder?.items.find((it) => it.materialId === line.materialId);
       const contractPrice = ordItem?.unitPriceEur ?? (mat ? resolveUnitPrice(mat, supplierId).price : line.unitPriceEur);
 
       // Compute live per-line status
       let lineStatus: DocumentLineStatus = 'ok';
-      let statusHint = 'В норма';
+      let statusHint = line.isServiceLine ? 'Услуга / Транспорт' : !mat ? 'Нов / извън каталог' : 'В норма';
 
       if (kind === 'delivery') {
         const diff = Number((line.qtyReceived - line.qtyOrdered).toFixed(3));
         if (line.hasDamage) {
           lineStatus = 'claim_flagged';
           statusHint = 'Щета → Рекламация';
-        } else if (line.qtyOrdered > 0 && Math.abs(diff) > 0.001) {
+        } else if (linkedOrder && line.qtyOrdered > 0 && Math.abs(diff) > 0.001) {
           lineStatus = 'claim_flagged';
           statusHint = diff < 0 ? `Липса ${Math.abs(diff)}` : `Излишък +${diff}`;
+        } else if (!mat && !line.isServiceLine) {
+          lineStatus = 'soft_warning';
+          statusHint = 'Избери от каталог';
         }
       } else if (kind === 'transfer') {
         const needsSourceCheck =
@@ -939,12 +1087,14 @@ export function ErpDocumentWorkspace({
   };
 
   // Unified 3-Way Match evaluation (reads from ONE function for both top badge & Checks tab, always on Net / ДО)
+  // Показва се САМО когато има реално прикачена поръчка за същия доставчик!
   const threeWayEval = useMemo(() => {
     if (kind !== 'delivery' && kind !== 'invoice') return null;
+    if (!linkedOrder) return null;
     return evaluateThreeWayMatchSummary({
       lines: enrichedLines.map((r) => ({
         materialId: r.line.materialId,
-        materialName: r.mat?.name || r.line.materialId,
+        materialName: r.mat?.name || r.line.vendorDescription || r.line.aiRawDescription || r.line.materialId,
         orderedQty: r.line.qtyOrdered,
         receivedQty: r.line.qtyReceived,
         invoicedQty: r.line.qtyReceived,
@@ -954,7 +1104,7 @@ export function ErpDocumentWorkspace({
             : Number(r.line.unitPriceEur || 0),
         contractPriceEur: r.contractPrice,
       })),
-      hasLinkedOrder: Boolean(linkedOrder),
+      hasLinkedOrder: true,
       hasLinkedDelivery: true,
       hasDamage: enrichedLines.some((r) => r.line.hasDamage),
       toleranceEur: state.settings.threeWayToleranceEur ?? 1,
@@ -1160,11 +1310,43 @@ export function ErpDocumentWorkspace({
 
   const applyParsedWorkspaceDocument = (doc: UniversalParsedDocument): number => {
     const meta = doc.extractedMeta;
-    if (meta.matchedSupplierId) setSupplierId(meta.matchedSupplierId);
-    let effectiveResolvedSiteId = siteId;
+    let effectiveResolvedSupplierId = supplierId;
+    if (meta.matchedSupplierId) {
+      effectiveResolvedSupplierId = meta.matchedSupplierId;
+      setSupplierId(meta.matchedSupplierId);
+      setUnknownSupplierDraft(null);
+      if (meta.matchedSupplierId !== supplierId) {
+        setOrderId('');
+      }
+    } else if (meta.supplierName || meta.supplierEik) {
+      const byHelper = matchSupplierFromInvoice(
+        state.suppliers,
+        meta.supplierName,
+        meta.supplierEik
+      );
+      if (byHelper) {
+        effectiveResolvedSupplierId = byHelper.id;
+        setSupplierId(byHelper.id);
+        setUnknownSupplierDraft(null);
+        if (byHelper.id !== supplierId) {
+          setOrderId('');
+        }
+      } else {
+        const cleanEik = normalizeEikDigits(meta.supplierEik);
+        effectiveResolvedSupplierId = '';
+        setSupplierId('');
+        setOrderId('');
+        setUnknownSupplierDraft({
+          name: (meta.supplierName || `Доставчик ЕИК ${cleanEik}`).trim(),
+          eik: cleanEik,
+          vatNumber: cleanEik ? `BG${cleanEik}` : undefined,
+        });
+      }
+    }
+
     if (meta.matchedSiteId && (!lockedSiteId || lockedSiteId === meta.matchedSiteId)) {
-      effectiveResolvedSiteId = meta.matchedSiteId;
       setSiteId(meta.matchedSiteId);
+      setSiteUnspecifiedWarning(false);
       const st = state.sites.find((s) => s.id === meta.matchedSiteId);
       if (meta.matchedWarehouseId) {
         setWarehouseId(meta.matchedWarehouseId);
@@ -1176,25 +1358,25 @@ export function ErpDocumentWorkspace({
       if (br) setBrigadeId(br.id);
     } else if (meta.matchedWarehouseId) {
       setWarehouseId(meta.matchedWarehouseId);
+      setSiteUnspecifiedWarning(false);
+    } else if (kind === 'delivery' || kind === 'invoice') {
+      setSiteUnspecifiedWarning(true);
     }
 
-    const effectiveResolvedSupplierId = meta.matchedSupplierId || supplierId;
-    let effectiveResolvedOrderId = orderId;
-    if (kind === 'delivery' && !effectiveResolvedOrderId && effectiveResolvedSiteId) {
-      const candidateOrd = state.orders.find(
-        (o) =>
-          !o.archived &&
-          o.status !== 'matched' &&
-          o.siteId === effectiveResolvedSiteId &&
-          (!effectiveResolvedSupplierId || o.supplierId === effectiveResolvedSupplierId)
-      );
-      if (candidateOrd) {
-        effectiveResolvedOrderId = candidateOrd.id;
-        setOrderId(candidateOrd.id);
-      }
+    const prevOrd = orderId ? state.orders.find((o) => o.id === orderId) : undefined;
+    const effectiveResolvedOrderId =
+      effectiveResolvedSupplierId && prevOrd && prevOrd.supplierId === effectiveResolvedSupplierId
+        ? prevOrd.id
+        : '';
+    if (!effectiveResolvedOrderId && orderId) {
+      setOrderId('');
     }
+
     if (meta.docNumber) setInvoiceNumber(meta.docNumber);
-    if (meta.docDate) setDocDate(meta.docDate);
+    if (meta.docDate) {
+      const iso = parseDateBgToIso(meta.docDate);
+      if (iso) setDocDate(iso);
+    }
     if (meta.priceMode === 'incl_vat') setInvoicePriceMode('incl_vat');
 
     const extraNotes: string[] = [];
@@ -1211,16 +1393,26 @@ export function ErpDocumentWorkspace({
         ? state.orders.find((o) => o.id === effectiveResolvedOrderId)
         : undefined;
       const ordLines = ord ? getDocumentLines(ord, state.materials) : [];
-      const fallbackMat = activeMaterials[0];
       const nextLines: WorkspaceLineDraft[] = doc.extractedLines.map((ln, idx) => {
-        const mat =
-          (ln.matchedMaterialId
-            ? state.materials.find((m) => m.id === ln.matchedMaterialId)
-            : undefined) || fallbackMat;
+        const strictMatch = matchInvoiceLineToCatalogStrict(
+          {
+            skuCode: ln.rawCode,
+            rawDescription: ln.rawDescription,
+            unit: ln.unit,
+            confidencePct: ln.matchConfidence,
+          },
+          state
+        );
+        const mat = strictMatch.material;
         const ordLine = mat ? ordLines.find((ol) => ol.materialId === mat.id) : undefined;
         return {
           lineId: `UDR-${Date.now()}-${idx}`,
           materialId: mat?.id || '',
+          vendorSkuCode: ln.rawCode,
+          vendorDescription: ln.rawDescription,
+          vendorUnit: ln.unit || mat?.unit || 'бр.',
+          isServiceLine: strictMatch.isServiceLine,
+          lineTotalOverrideEur: ln.lineTotalEur > 0 ? ln.lineTotalEur : undefined,
           qty: ln.quantity,
           qtyOrdered: ordLine?.qtyOrdered || 0,
           qtyRemaining: ordLine?.qtyOrdered || 0,
@@ -1233,8 +1425,11 @@ export function ErpDocumentWorkspace({
           openRollPhotoName: '',
           reason: '',
           note: ln.originalCurrency === 'BGN' ? `От ${ln.originalUnitPrice} лв.` : '',
-          aiRawDescription: ln.rawDescription,
-          aiConfidencePct: ln.matchConfidence || 90,
+          aiRawDescription:
+            ln.rawCode && !ln.rawDescription.includes(ln.rawCode)
+              ? `${ln.rawCode} · ${ln.rawDescription}`
+              : ln.rawDescription,
+          aiConfidencePct: strictMatch.confidence,
           aiMappingSaved: false,
         };
       });
@@ -1371,103 +1566,69 @@ export function ErpDocumentWorkspace({
 
       setAiParseResult(parsed);
 
-      // Match supplier by EIK or name (still editable by operator!)
-      const cleanEik = (parsed.supplierEik || '').replace(/\D/g, '');
-      const matchedSup = state.suppliers.find(
-        (s) =>
-          !s.archived &&
-          ((cleanEik && s.eik.replace(/\D/g, '') === cleanEik) ||
-            (parsed.supplierName &&
-              (s.name.toLowerCase().includes(parsed.supplierName.toLowerCase()) ||
-                parsed.supplierName.toLowerCase().includes(s.name.toLowerCase()))))
-      );
-      if (matchedSup) setSupplierId(matchedSup.id);
-      const { matchedSite, matchedWarehouse } = resolveSiteAndWarehouseFromText(
-        [parsed.siteCodeOrName, parsed.warehouseCode, parsed.notes, targetScan.name]
-          .filter(Boolean)
-          .join(' '),
-        state.sites,
-        state.warehouses
-      );
-      let resolvedSiteId = siteId;
-      if (matchedSite && (!lockedSiteId || lockedSiteId === matchedSite.id)) {
-        resolvedSiteId = matchedSite.id;
-        setSiteId(matchedSite.id);
-        if (matchedWarehouse) {
-          setWarehouseId(matchedWarehouse.id);
-        } else if (matchedSite.warehouseId) {
-          setWarehouseId(matchedSite.warehouseId);
+      const rec = reconcileParsedInvoiceWithState(
+        parsed,
+        {
+          supplierId,
+          orderId,
+          siteId,
+          warehouseId,
+          lockedSiteId,
+        },
+        {
+          suppliers: state.suppliers,
+          orders: state.orders,
+          sites: state.sites,
+          warehouses: state.warehouses,
+          materials: state.materials,
+          kssMappingRules: state.kssMappingRules,
+          brigades: state.brigades,
         }
-        if (matchedSite.levels?.[0]?.code) setLevelCode(matchedSite.levels[0].code);
-        const br = state.brigades.find((b) => b.siteId === matchedSite.id && !b.archived);
-        if (br) setBrigadeId(br.id);
-      } else if (matchedWarehouse) {
-        setWarehouseId(matchedWarehouse.id);
-      }
+      );
 
-      if (parsed.documentNumber) setInvoiceNumber(parsed.documentNumber);
-      if (parsed.documentDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.documentDate)) {
-        setDocDate(parsed.documentDate);
-      }
+      setSupplierId(rec.supplierId);
+      setUnknownSupplierDraft(rec.unknownSupplierDraft);
+      setOrderId(rec.orderId);
+      setSiteId(rec.siteId);
+      setWarehouseId(rec.warehouseId);
+      if (rec.levelCode !== undefined) setLevelCode(rec.levelCode);
+      if (rec.brigadeId) setBrigadeId(rec.brigadeId);
+      setSiteUnspecifiedWarning(rec.siteUnspecifiedWarning);
+
+      if (rec.documentNumber) setInvoiceNumber(rec.documentNumber);
+      if (rec.docDateIso) setDocDate(rec.docDateIso);
       if (parsed.notes) {
         setReasonNote((prev) => prev || parsed.notes || '');
       }
 
-      // Auto-link matching open order for this site & supplier if none selected yet
-      const effectiveSupId = matchedSup?.id || supplierId;
-      let resolvedOrderId = orderId;
-      if (kind === 'delivery' && !resolvedOrderId && resolvedSiteId) {
-        const candidateOrd = state.orders.find(
-          (o) =>
-            !o.archived &&
-            o.status !== 'matched' &&
-            o.siteId === resolvedSiteId &&
-            (!effectiveSupId || o.supplierId === effectiveSupId)
-        );
-        if (candidateOrd) {
-          resolvedOrderId = candidateOrd.id;
-          setOrderId(candidateOrd.id);
-        }
-      }
-
-      // Map every parsed item through catalog/dictionary into editable draft lines
-      if (parsed.items.length > 0) {
-        const ord = resolvedOrderId ? state.orders.find((o) => o.id === resolvedOrderId) : undefined;
-        const ordLines = ord ? getDocumentLines(ord, state.materials) : [];
-        const fallbackMat = activeMaterials[0];
-        const nextLines: WorkspaceLineDraft[] = parsed.items.map((it, idx) => {
-          const matched = matchOfferLineToCatalog(it.rawDescription, state, it.skuCode);
-          const mat = matched.material || fallbackMat;
-          const ordLine = mat ? ordLines.find((ol) => ol.materialId === mat.id) : undefined;
-          const lineConf = matched.material
-            ? matched.confidence === 100
-              ? 100
-              : Math.min(it.confidencePct, Math.max(70, matched.confidence))
-            : Math.min(72, it.confidencePct);
-          const displayRaw =
-            it.skuCode && !it.rawDescription.includes(it.skuCode)
-              ? `${it.skuCode} · ${it.rawDescription}`
-              : it.rawDescription;
-          return {
-            lineId: `AI-${Date.now()}-${idx}`,
-            materialId: mat?.id || '',
-            qty: it.quantity,
-            qtyOrdered: ordLine?.qtyOrdered || 0,
-            qtyRemaining: ordLine?.qtyOrdered || 0,
-            qtyReceived: it.quantity,
-            qtyDelivered: it.quantity,
-            unitPriceEur: it.unitPriceEur > 0 ? it.unitPriceEur : mat?.unitPriceEur || 0,
-            hasDamage: false,
-            discrepancyType: 'shortage',
-            isPartialRoll: false,
-            openRollPhotoName: '',
-            reason: '',
-            note: it.originalCurrency === 'BGN' ? `От ${it.originalUnitPrice} лв.` : '',
-            aiRawDescription: displayRaw,
-            aiConfidencePct: lineConf,
-            aiMappingSaved: false,
-          };
-        });
+      if (rec.mappedLines.length > 0) {
+        const nextLines: WorkspaceLineDraft[] = rec.mappedLines.map((ml, idx) => ({
+          lineId: `AI-${Date.now()}-${idx}`,
+          materialId: ml.materialId,
+          vendorSkuCode: ml.vendorSkuCode,
+          vendorDescription: ml.vendorDescription,
+          vendorUnit: ml.vendorUnit,
+          isServiceLine: ml.isServiceLine,
+          lineTotalOverrideEur: ml.lineTotalEur,
+          qty: ml.qty,
+          qtyOrdered: ml.qtyOrdered,
+          qtyRemaining: ml.qtyRemaining,
+          qtyReceived: ml.qtyReceived,
+          qtyDelivered: ml.qtyReceived,
+          unitPriceEur: ml.unitPriceEur,
+          hasDamage: false,
+          discrepancyType: 'shortage',
+          isPartialRoll: false,
+          openRollPhotoName: '',
+          reason: '',
+          note:
+            ml.originalCurrency === 'BGN' && ml.originalUnitPrice
+              ? `От ${ml.originalUnitPrice} лв.`
+              : '',
+          aiRawDescription: ml.aiRawDescription,
+          aiConfidencePct: ml.aiConfidencePct,
+          aiMappingSaved: false,
+        }));
         setLines(nextLines);
         setSelectedLineId(nextLines[0]?.lineId || null);
       }
@@ -1487,13 +1648,90 @@ export function ErpDocumentWorkspace({
     }
   };
 
+  const handleCreateSupplierOneClick = async () => {
+    if (!unknownSupplierDraft) return;
+    const cleanEik = normalizeEikDigits(unknownSupplierDraft.eik);
+    if (!cleanEik || (cleanEik.length !== 9 && cleanEik.length !== 13)) {
+      showToast(
+        'За автоматично създаване на доставчик е необходим валиден 9- или 13-цифрен ЕИК от фактурата.',
+        'warn'
+      );
+      return;
+    }
+    const existing = state.suppliers.find(
+      (s) => normalizeEikDigits(s.eik) === cleanEik && !s.archived
+    );
+    if (existing) {
+      setSupplierId(existing.id);
+      setUnknownSupplierDraft(null);
+      setOrderId('');
+      showToast(`Доставчикът „${existing.name}“ е избран от справочника.`, 'ok');
+      return;
+    }
+    const payload = buildSupplierCreateInputFromDraft(
+      unknownSupplierDraft,
+      state.settings.defaultPaymentTermsDays || 30
+    );
+    const created = await runMutation(
+      (eng, ctx) => eng.createSupplier(ctx, payload),
+      `Доставчикът „${payload.name}“ (ЕИК ${payload.eik}) е създаден и избран във фактурата.`
+    );
+    if (created) {
+      setSupplierId(created.id);
+      setUnknownSupplierDraft(null);
+      setOrderId('');
+    }
+  };
+
+  const handleQuickCreateMaterialForLine = async (line: WorkspaceLineDraft) => {
+    const activeBuyer = state.users.find((u) => u.role === 'buyer' && u.active !== false && !u.archived);
+    if (!activeBuyer) {
+      showToast('Няма активен потребител с роля „Баер ПТО“ за завеждане на нов артикул.', 'warn');
+      return;
+    }
+    const name = (line.vendorDescription || line.aiRawDescription || '').trim();
+    if (!name) return;
+    const unit = (line.vendorUnit || 'бр.').trim();
+    const created = await runMutation(
+      (eng, ctx) =>
+        eng.createMaterial(ctx, {
+          name,
+          itemKind: 'material',
+          category: 'materials',
+          unit,
+          unitPriceEur: Math.max(0.01, Number(toNetUnitPriceEur(line.unitPriceEur).toFixed(2))),
+          buyerUserId: activeBuyer.id,
+          buyerRoleOwner: activeBuyer.name,
+          consumptionNormPerM2: 1,
+        }),
+      `Артикулът „${name}“ е добавен в номенклатурата и свързан с реда.`
+    );
+    if (created) {
+      updateLineField(line.lineId, {
+        materialId: created.id,
+        aiMappingSaved: true,
+      });
+    }
+  };
+
   const handleOrderSelectionChange = (nextOrderId: string) => {
     setOrderId(nextOrderId);
-    if (!nextOrderId) return;
+    if (!nextOrderId) {
+      setLines((prev) =>
+        prev.map((l) => ({
+          ...l,
+          qtyOrdered: 0,
+          qtyRemaining: 0,
+        }))
+      );
+      return;
+    }
     const ord = state.orders.find((o) => o.id === nextOrderId);
     if (!ord) return;
     setSupplierId(ord.supplierId);
+    setUnknownSupplierDraft(null);
     setSiteId(ord.siteId);
+    setSiteUnspecifiedWarning(false);
     const ordSite = state.sites.find((s) => s.id === ord.siteId);
     if (ordSite?.warehouseId) setWarehouseId(ordSite.warehouseId);
     const loaded = buildLinesFromOrder(nextOrderId);
@@ -1972,13 +2210,18 @@ export function ErpDocumentWorkspace({
       }
 
       if (kind === 'invoice') {
+        if (!isFinancialLocked && !supplierId) {
+          showToast('Изберете или създайте доставчика с 1 клик преди запис на фактурата.', 'warn');
+          setConfirmModalOpen(false);
+          return;
+        }
         const res = await runMutation(
           (eng, ctx) =>
             eng.updateInvoiceFull(ctx, {
               invoiceId: editDocumentId,
               number: invoiceNumber.trim() || docNumberPreview,
               supplierId: isFinancialLocked ? undefined : supplierId,
-              orderId: isFinancialLocked ? undefined : orderId || undefined,
+              orderId: isFinancialLocked ? undefined : linkedOrder?.id || undefined,
               deliveryId: isFinancialLocked ? undefined : claimLinkedDeliveryId || undefined,
               docType: isFinancialLocked ? undefined : invoiceDocType,
               priceMode: isFinancialLocked ? undefined : invoicePriceMode,
@@ -1998,17 +2241,28 @@ export function ErpDocumentWorkspace({
               lineItems: isFinancialLocked
                 ? undefined
                 : enrichedLines.map((r) => {
-                    const netUnit = Number(toNetUnitPriceEur(r.line.unitPriceEur).toFixed(2));
+                    const netUnit = Number(toNetUnitPriceEur(r.line.unitPriceEur).toFixed(4));
                     const q = Number(r.line.qtyReceived || r.line.qty || 0);
                     return {
-                      materialId: r.line.materialId,
-                      materialName: r.mat?.name || r.line.materialId,
-                      unit: r.mat?.unit || 'бр.',
-                      orderedQty: r.line.qtyOrdered || q,
+                      materialId:
+                        r.line.materialId ||
+                        r.line.vendorSkuCode ||
+                        (r.line.isServiceLine ? 'SERVICE' : 'UNMAPPED'),
+                      materialName:
+                        r.mat?.name ||
+                        r.line.vendorDescription ||
+                        r.line.aiRawDescription ||
+                        r.line.materialId ||
+                        'Позиция',
+                      unit: r.mat?.unit || r.line.vendorUnit || 'бр.',
+                      orderedQty: linkedOrder ? r.line.qtyOrdered : q,
                       receivedQty: q,
                       invoicedQty: q,
                       unitPriceEur: netUnit,
-                      totalEur: Number((q * netUnit).toFixed(2)),
+                      totalEur:
+                        invoicePriceMode === 'incl_vat'
+                          ? Number((q * netUnit).toFixed(2))
+                          : r.lineTotalEur,
                     };
                   }),
             }),
@@ -2056,12 +2310,25 @@ export function ErpDocumentWorkspace({
     }
 
     if (kind === 'invoice') {
+      if (!supplierId) {
+        showToast('Изберете или създайте доставчика с 1 клик преди запис на фактурата.', 'warn');
+        setConfirmModalOpen(false);
+        return;
+      }
       const res = await runMutation(
-        (eng, ctx) =>
-          eng.createInvoiceWith3WayMatch(ctx, {
+        (eng, rawCtx) => {
+          const ctx = aiParseResult
+            ? {
+                ...rawCtx,
+                aiAssisted: true,
+                aiModel: aiParseResult.model,
+                aiConfidencePct: aiParseResult.confidencePct,
+              }
+            : rawCtx;
+          return eng.createInvoiceWith3WayMatch(ctx, {
             number: invoiceNumber.trim() || 'AUTO',
             supplierId,
-            orderId: orderId || undefined,
+            orderId: linkedOrder?.id || undefined,
             deliveryId: claimLinkedDeliveryId || undefined,
             invoiceQty: Number(
               lines.reduce((s, l) => s + Number(l.qtyReceived || l.qty || 0), 0).toFixed(3)
@@ -2072,22 +2339,36 @@ export function ErpDocumentWorkspace({
             vatRegime: invoiceVatRegime,
             issuedAt: docDate,
             siteAllocations: [{ siteId, pct: 100 }],
+            aiExtracted: Boolean(aiParseResult),
+            receiptPhase,
             physicalOriginalReceived: receiptPhase === 'phase2_original',
             lineItems: enrichedLines.map((r) => {
-              const netUnit = Number(toNetUnitPriceEur(r.line.unitPriceEur).toFixed(2));
+              const netUnit = Number(toNetUnitPriceEur(r.line.unitPriceEur).toFixed(4));
               const q = Number(r.line.qtyReceived || r.line.qty || 0);
               return {
-                materialId: r.line.materialId,
-                materialName: r.mat?.name || r.line.materialId,
-                unit: r.mat?.unit || 'бр.',
-                orderedQty: r.line.qtyOrdered || q,
+                materialId:
+                  r.line.materialId ||
+                  r.line.vendorSkuCode ||
+                  (r.line.isServiceLine ? 'SERVICE' : 'UNMAPPED'),
+                materialName:
+                  r.mat?.name ||
+                  r.line.vendorDescription ||
+                  r.line.aiRawDescription ||
+                  r.line.materialId ||
+                  'Позиция',
+                unit: r.mat?.unit || r.line.vendorUnit || 'бр.',
+                orderedQty: linkedOrder ? r.line.qtyOrdered : q,
                 receivedQty: q,
                 invoicedQty: q,
                 unitPriceEur: netUnit,
-                totalEur: Number((q * netUnit).toFixed(2)),
+                totalEur:
+                  invoicePriceMode === 'incl_vat'
+                    ? Number((q * netUnit).toFixed(2))
+                    : r.lineTotalEur,
               };
             }),
-          }),
+          });
+        },
         `Фактура ${invoiceNumber.trim() || ''} е записана успешно.`
       );
       if (res) {
@@ -2172,6 +2453,11 @@ export function ErpDocumentWorkspace({
     }
 
     if (kind === 'delivery') {
+      if (alsoCreateInvoice && !supplierId) {
+        showToast('Изберете или създайте доставчика с 1 клик преди запис на фактурата.', 'warn');
+        setConfirmModalOpen(false);
+        return;
+      }
       const res = await runMutation(async (eng, rawCtx) => {
         const ctx = aiParseResult
           ? {
@@ -2181,46 +2467,92 @@ export function ErpDocumentWorkspace({
               aiConfidencePct: aiParseResult.confidencePct,
             }
           : rawCtx;
-        // Отделни детерминирани ключове за двете стъпки на общия запис (без сблъсък на idempotency key)
+        // Отделни детерминирани ключове за стъпките на общия запис (без сблъсък на idempotency key)
         const deliveryCtx = { ...ctx, idempotencyKey: `${ctx.idempotencyKey}:DELIVERY` };
         const invoiceCtx = { ...ctx, idempotencyKey: `${ctx.idempotencyKey}:INVOICE` };
+
+        // При потвърден от оператора запис на заприхождаване: ако има нови физически материали без catalog ID,
+        // ги завеждаме автоматично (а транспортните услуги не влизат във физическия склад, само във фактурата).
+        const resolvedMatIdByLineId = new Map<string, string>();
+        const activeBuyer = state.users.find(
+          (u) => u.role === 'buyer' && u.active !== false && !u.archived
+        );
+        for (let idx = 0; idx < lines.length; idx += 1) {
+          const l = lines[idx];
+          const isSvc =
+            Boolean(l.isServiceLine) ||
+            isTransportOrServiceDescription(
+              l.vendorDescription || l.aiRawDescription || '',
+              l.vendorUnit
+            );
+          if (isSvc) continue;
+          if (l.materialId) {
+            resolvedMatIdByLineId.set(l.lineId, l.materialId);
+            continue;
+          }
+          if (can('create_material', 3) && activeBuyer) {
+            const matName = (l.vendorDescription || l.aiRawDescription || `Артикул ${idx + 1}`).trim();
+            const createdMat = await eng.createMaterial(
+              { ...ctx, idempotencyKey: `${ctx.idempotencyKey}:MAT:${idx}` },
+              {
+                name: matName,
+                itemKind: 'material',
+                category: 'materials',
+                unit: (l.vendorUnit || 'бр.').trim(),
+                unitPriceEur: Math.max(0.01, Number(toNetUnitPriceEur(l.unitPriceEur).toFixed(2))),
+                buyerUserId: activeBuyer.id,
+                buyerRoleOwner: activeBuyer.name,
+                consumptionNormPerM2: 1,
+              }
+            );
+            resolvedMatIdByLineId.set(l.lineId, createdMat.id);
+          } else {
+            throw new Error(
+              `Ред ${idx + 1} („${l.vendorDescription || l.aiRawDescription || ''}“) не е свързан с артикул от номенклатурата. Изберете съответствие от каталога преди заприхождаване.`
+            );
+          }
+        }
+
+        const physicalLines = lines.filter((l) => resolvedMatIdByLineId.has(l.lineId));
         const alreadySaved =
           createdDeliveryId && createdDeliveryRef.current?.id === createdDeliveryId
             ? createdDeliveryRef.current
             : null;
         const delRes = alreadySaved
           ? { delivery: alreadySaved }
-          : await eng.confirmDelivery(deliveryCtx, {
-          orderId: orderId || undefined,
-          supplierId: supplierId || undefined,
-          toWarehouseId: warehouseId,
-          siteId,
-          levelCode: levelCode || undefined,
-          stageId: stageId || undefined,
-          invoiceNumber: invoiceNumber.trim() || undefined,
-          sourceRampDeliveryId: sourceRampDelivery?.id,
-          receiptPhase,
-          physicalOriginalReceived: receiptPhase === 'phase2_original',
-          hasDamage: lines.some((l) => l.hasDamage),
-          damageNotes: lines
-            .filter((l) => l.hasDamage || l.reason)
-            .map((l) => l.reason || 'Щета')
-            .join('; '),
-          photoNames: photos,
-          autoCreateClaims: false,
-          items: lines.map((l) => ({
-            materialId: l.materialId,
-            qtyExpected: l.qtyOrdered > 0 ? l.qtyOrdered : l.qtyReceived,
-            qtyReceived: l.qtyReceived,
-            unitPriceEur: Number(toNetUnitPriceEur(l.unitPriceEur).toFixed(2)),
-            hasDamage: l.hasDamage,
-            reason: l.reason || undefined,
-            note: l.note || undefined,
-            levelCode: levelCode || undefined,
-            stageId: stageId || undefined,
-          })),
-        });
-        if (!alreadySaved) {
+          : physicalLines.length > 0
+            ? await eng.confirmDelivery(deliveryCtx, {
+                orderId: linkedOrder?.id || undefined,
+                supplierId: supplierId || undefined,
+                toWarehouseId: warehouseId,
+                siteId,
+                levelCode: levelCode || undefined,
+                stageId: stageId || undefined,
+                invoiceNumber: invoiceNumber.trim() || undefined,
+                sourceRampDeliveryId: sourceRampDelivery?.id,
+                receiptPhase,
+                physicalOriginalReceived: receiptPhase === 'phase2_original',
+                hasDamage: physicalLines.some((l) => l.hasDamage),
+                damageNotes: physicalLines
+                  .filter((l) => l.hasDamage || l.reason)
+                  .map((l) => l.reason || 'Щета')
+                  .join('; '),
+                photoNames: photos,
+                autoCreateClaims: false,
+                items: physicalLines.map((l) => ({
+                  materialId: resolvedMatIdByLineId.get(l.lineId) || l.materialId,
+                  qtyExpected: linkedOrder && l.qtyOrdered > 0 ? l.qtyOrdered : l.qtyReceived,
+                  qtyReceived: l.qtyReceived,
+                  unitPriceEur: Number(toNetUnitPriceEur(l.unitPriceEur).toFixed(4)),
+                  hasDamage: l.hasDamage,
+                  reason: l.reason || undefined,
+                  note: l.note || undefined,
+                  levelCode: levelCode || undefined,
+                  stageId: stageId || undefined,
+                })),
+              })
+            : null;
+        if (!alreadySaved && delRes?.delivery) {
           createdDeliveryRef.current = delRes.delivery;
           setCreatedDeliveryId(delRes.delivery.id);
         }
@@ -2228,44 +2560,60 @@ export function ErpDocumentWorkspace({
         if (alsoCreateInvoice && invoiceNumber.trim() && supplierId && rawLinesEnteredTotal > 0) {
           try {
             await eng.createInvoiceWith3WayMatch(invoiceCtx, {
-            number: invoiceNumber.trim(),
-            supplierId,
-            orderId: orderId || undefined,
-            deliveryId: delRes.delivery.id,
-            invoiceQty: Number(lines.reduce((s, l) => s + Number(l.qtyReceived || 0), 0).toFixed(3)),
-            totalAmountEur: rawLinesEnteredTotal,
-            docType: invoiceDocType,
-            priceMode: invoicePriceMode,
-            vatRegime: invoiceVatRegime,
-            siteAllocations: [{ siteId, pct: 100 }],
-            aiExtracted: Boolean(aiParseResult),
-            receiptPhase,
-            physicalOriginalReceived: receiptPhase === 'phase2_original',
-            lineItems: enrichedLines.map((r) => {
-              const netUnit = Number(toNetUnitPriceEur(r.line.unitPriceEur).toFixed(2));
-              return {
-                materialId: r.line.materialId,
-                materialName: r.mat?.name || r.line.materialId,
-                unit: r.mat?.unit || 'бр.',
-                orderedQty: r.line.qtyOrdered,
-                receivedQty: r.line.qtyReceived,
-                invoicedQty: r.line.qtyReceived,
-                unitPriceEur: netUnit,
-                totalEur: Number((r.effectiveQty * netUnit).toFixed(2)),
-              };
-            }),
-          });
+              number: invoiceNumber.trim(),
+              supplierId,
+              orderId: linkedOrder?.id || undefined,
+              deliveryId: delRes?.delivery.id,
+              invoiceQty: Number(lines.reduce((s, l) => s + Number(l.qtyReceived || 0), 0).toFixed(3)),
+              totalAmountEur: rawLinesEnteredTotal,
+              docType: invoiceDocType,
+              priceMode: invoicePriceMode,
+              vatRegime: invoiceVatRegime,
+              issuedAt: docDate,
+              siteAllocations: [{ siteId, pct: 100 }],
+              aiExtracted: Boolean(aiParseResult),
+              receiptPhase,
+              physicalOriginalReceived: receiptPhase === 'phase2_original',
+              lineItems: enrichedLines.map((r) => {
+                const netUnit = Number(toNetUnitPriceEur(r.line.unitPriceEur).toFixed(4));
+                const resolvedId =
+                  resolvedMatIdByLineId.get(r.line.lineId) ||
+                  r.line.materialId ||
+                  r.line.vendorSkuCode ||
+                  (r.line.isServiceLine ? 'SERVICE' : 'UNMAPPED');
+                return {
+                  materialId: resolvedId,
+                  materialName:
+                    r.mat?.name ||
+                    r.line.vendorDescription ||
+                    r.line.aiRawDescription ||
+                    resolvedId,
+                  unit: r.mat?.unit || r.line.vendorUnit || 'бр.',
+                  orderedQty: linkedOrder ? r.line.qtyOrdered : r.line.qtyReceived,
+                  receivedQty: r.line.qtyReceived,
+                  invoicedQty: r.line.qtyReceived,
+                  unitPriceEur: netUnit,
+                  totalEur:
+                    invoicePriceMode === 'incl_vat'
+                      ? Number((r.effectiveQty * netUnit).toFixed(2))
+                      : r.lineTotalEur,
+                };
+              }),
+            });
           } catch (invErr) {
             const msg = invErr instanceof Error ? invErr.message : 'неизвестна грешка';
-            const notice = `Доставка ${delRes.delivery.code} е записана успешно (складът е заприходен), но фактура ${invoiceNumber.trim()} НЕ е записана: ${msg} Коригирайте данните и натиснете „Запази“ отново — ще бъде довършена само фактурата, без дублиране на доставката.`;
-            setComboSaveNotice(notice);
-            throw new Error(notice);
+            if (delRes?.delivery) {
+              const notice = `Доставка ${delRes.delivery.code} е записана успешно (складът е заприходен), но фактура ${invoiceNumber.trim()} НЕ е записана: ${msg} Коригирайте данните и натиснете „Запази“ отново - ще бъде довършена само фактурата, без дублиране на доставката.`;
+              setComboSaveNotice(notice);
+              throw new Error(notice);
+            }
+            throw invErr;
           }
         }
         setComboSaveNotice(null);
         createdDeliveryRef.current = null;
         setCreatedDeliveryId(null);
-        return delRes;
+        return { delivery: delRes?.delivery || null };
       }, `Доставка (${lines.length} поз.) е заприходена.`);
 
       if (res) {
@@ -2277,10 +2625,16 @@ export function ErpDocumentWorkspace({
           }
         }
         setConfirmModalOpen(false);
-        setDocStatusLabel(res.delivery.status === 'claim_hold' ? 'Заприходена (има разлики)' : 'Заприходена');
-        setDocNumberPreview(res.delivery.code);
-        setLastSavedDeliveryId(res.delivery.id);
-        setLastSavedDocId(res.delivery.id);
+        if (res.delivery) {
+          setDocStatusLabel(
+            res.delivery.status === 'claim_hold' ? 'Заприходена (има разлики)' : 'Заприходена'
+          );
+          setDocNumberPreview(res.delivery.code);
+          setLastSavedDeliveryId(res.delivery.id);
+          setLastSavedDocId(res.delivery.id);
+        } else {
+          setDocStatusLabel('Фактурирана');
+        }
         if (claimFlaggedCount === 0) {
           onBack();
         }
@@ -2956,6 +3310,84 @@ export function ErpDocumentWorkspace({
           </div>
         )}
 
+        {/* Yellow Info Banner for Unknown Supplier (with 1-Click Creation) */}
+        {(kind === 'delivery' || kind === 'invoice' || kind === 'order') &&
+          unknownSupplierDraft &&
+          !supplierId && (
+            <div
+              role="status"
+              style={{
+                padding: '10px 14px',
+                borderRadius: 8,
+                background: '#fffbeb',
+                border: '1.5px solid #f59e0b',
+                color: '#92400e',
+                fontWeight: 700,
+                fontSize: 12.5,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <ErpIcon name="alert" size={16} />
+                <span>
+                  Разпознат е нов доставчик извън справочника: {unknownSupplierDraft.name}
+                  {unknownSupplierDraft.eik ? ` (ЕИК ${unknownSupplierDraft.eik})` : ''}
+                </span>
+              </div>
+              {can('create_supplier', 3) && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={busy}
+                  onClick={() => void handleCreateSupplierOneClick()}
+                  style={{ fontWeight: 700 }}
+                >
+                  + Създай доставчика с 1 клик
+                </button>
+              )}
+            </div>
+          )}
+
+        {/* Yellow Warning Banner for Unspecified Construction Site in Invoice */}
+        {(kind === 'delivery' || kind === 'invoice') && siteUnspecifiedWarning && (
+          <div
+            role="status"
+            style={{
+              padding: '10px 14px',
+              borderRadius: 8,
+              background: '#fffbeb',
+              border: '1.5px solid #f59e0b',
+              color: '#92400e',
+              fontWeight: 700,
+              fontSize: 12.5,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ErpIcon name="alert" size={16} />
+              <span>
+                Обектът не е посочен във фактурата - провери и избери обект/склад преди запис
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setSiteUnspecifiedWarning(false)}
+              style={{ borderColor: '#f59e0b', color: '#92400e', background: '#fef3c7', fontWeight: 700 }}
+            >
+              Потвърди избрания обект ({activeSite?.code || siteId})
+            </button>
+          </div>
+        )}
+
         {/* Bright Red Banner for Without-Order Delivery */}
         {kind === 'delivery' && !linkedOrder && (
           <div
@@ -3084,13 +3516,20 @@ export function ErpDocumentWorkspace({
               </div>
               <div className="erp-doc-field">
                 <label>Дата</label>
-                <input type="date" value={docDate} onChange={(e) => setDocDate(e.target.value)} />
+                <ErpBgDateInput
+                  value={docDate}
+                  disabled={isFinancialLocked}
+                  onChange={(iso) => setDocDate(iso)}
+                />
               </div>
 
               {kind === 'request' && (
                 <div className="erp-doc-field">
                   <label>Необходима дата *</label>
-                  <input type="date" value={neededDate} onChange={(e) => setNeededDate(e.target.value)} />
+                  <ErpBgDateInput
+                    value={neededDate}
+                    onChange={(iso) => setNeededDate(iso)}
+                  />
                 </div>
               )}
               {(kind === 'delivery' || kind === 'invoice') && (
@@ -3201,9 +3640,11 @@ export function ErpDocumentWorkspace({
                   searchable
                   value={siteId}
                   disabled={Boolean(lockedSiteId)}
+                  style={siteUnspecifiedWarning ? { borderColor: '#f59e0b' } : undefined}
                   onChange={(e) => {
                     const nextId = e.target.value;
                     setSiteId(nextId);
+                    setSiteUnspecifiedWarning(false);
                     const nextSite = state.sites.find((s) => s.id === nextId);
                     if (nextSite?.warehouseId) {
                       setWarehouseId(nextSite.warehouseId);
@@ -3359,7 +3800,7 @@ export function ErpDocumentWorkspace({
                         <optgroup label="Доставки">
                           {state.deliveries.slice(0, 30).map((d) => (
                             <option key={`DEL:${d.id}`} value={`DEL:${d.id}`}>
-                              Доставка {d.code} · {d.createdAt.slice(0, 10)}
+                              Доставка {d.code} · {formatDateBg(d.createdAt)}
                             </option>
                           ))}
                         </optgroup>
@@ -3373,7 +3814,7 @@ export function ErpDocumentWorkspace({
                         <optgroup label="Фактури">
                           {state.invoices.filter((i) => !i.archived).slice(0, 30).map((inv) => (
                             <option key={`INV:${inv.id}`} value={`INV:${inv.id}`}>
-                              Фактура {inv.number} · {inv.issuedAt}
+                              Фактура {inv.number} · {formatDateBg(inv.issuedAt)}
                             </option>
                           ))}
                         </optgroup>
@@ -3410,7 +3851,14 @@ export function ErpDocumentWorkspace({
                 <>
                   <div className="erp-doc-field" style={{ gridColumn: '1 / -1' }}>
                     <label>{kind === 'issue' ? 'Изходящ склад *' : 'Склад *'}</label>
-                    <ErpCombobox searchable value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+                    <ErpCombobox
+                      searchable
+                      value={warehouseId}
+                      onChange={(e) => {
+                        setWarehouseId(e.target.value);
+                        setSiteUnspecifiedWarning(false);
+                      }}
+                    >
                       {siteWarehouses.map((w) => (
                         <option key={w.id} value={w.id}>
                           {w.code} · {w.name}
@@ -3426,8 +3874,28 @@ export function ErpDocumentWorkspace({
                         <ErpCombobox
                           searchable
                           disabled={isFinancialLocked}
+                          style={!supplierId && unknownSupplierDraft ? { borderColor: '#f59e0b' } : undefined}
                           value={supplierId}
-                          onChange={(e) => setSupplierId(e.target.value)}
+                          onChange={(e) => {
+                            const nextSupId = e.target.value;
+                            setSupplierId(nextSupId);
+                            if (nextSupId) {
+                              setUnknownSupplierDraft(null);
+                            }
+                            if (orderId) {
+                              const prevOrd = state.orders.find((o) => o.id === orderId);
+                              if (!nextSupId || (prevOrd && prevOrd.supplierId !== nextSupId)) {
+                                setOrderId('');
+                                setLines((prev) =>
+                                  prev.map((l) => ({
+                                    ...l,
+                                    qtyOrdered: 0,
+                                    qtyRemaining: 0,
+                                  }))
+                                );
+                              }
+                            }
+                          }}
                         >
                           <option value="">Изберете доставчик...</option>
                           {state.suppliers
@@ -3485,12 +3953,17 @@ export function ErpDocumentWorkspace({
                           <ErpCombobox
                             searchable
                             disabled={isFinancialLocked}
-                            value={orderId}
+                            value={linkedOrder?.id || ''}
                             onChange={(e) => handleOrderSelectionChange(e.target.value)}
                           >
                             <option value="">Без поръчка (маркира се за проверка от ОКД)</option>
                             {state.orders
-                              .filter((o) => !o.archived && o.status !== 'matched')
+                              .filter(
+                                (o) =>
+                                  !o.archived &&
+                                  o.status !== 'matched' &&
+                                  (!supplierId || o.supplierId === supplierId)
+                              )
                               .map((o) => {
                                 const sup = state.suppliers.find((s) => s.id === o.supplierId);
                                 return (
@@ -4103,7 +4576,7 @@ export function ErpDocumentWorkspace({
                           const isSelected = selectedRow?.line.lineId === line.lineId;
                           const isBlocked = row.lineStatus === 'blocked_hard_pending_okd';
                           const delta = Number((line.qtyReceived - line.qtyOrdered).toFixed(3));
-                          const u = fmtUnitBg(mat?.unit || 'бр.');
+                          const u = mat ? fmtUnitBg(mat.unit) : fmtUnitBg(line.vendorUnit || 'бр.');
                           return (
                             <tr
                               key={line.lineId}
@@ -4114,34 +4587,74 @@ export function ErpDocumentWorkspace({
                                 {String(idx + 1).padStart(2, '0')}
                               </td>
                               <td style={{ minWidth: 210 }}>
-                                {line.aiRawDescription ? (
+                                {line.aiRawDescription || !mat ? (
                                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                     <ErpCombobox
                                       size="sm"
                                       searchable
+                                      disabled={isFinancialLocked}
                                       popoverMinWidth={420}
                                       options={buildMaterialComboboxOptions(activeMaterials, {
                                         canSeePrices,
                                         getCsStock: (mId) => getStockQty('WH-CS', mId),
+                                        includeAllOption: {
+                                          value: '',
+                                          label: line.isServiceLine
+                                            ? 'Транспорт / Услуга (извън склад)'
+                                            : `Несвързан артикул: ${line.vendorDescription || line.aiRawDescription || 'избери от каталога'}`,
+                                        },
                                       })}
                                       style={{
                                         borderColor:
-                                          (line.aiConfidencePct ?? 100) < 92 ? '#f59e0b' : undefined,
+                                          (!mat && !line.isServiceLine) || (line.aiConfidencePct ?? 100) < 92
+                                            ? '#f59e0b'
+                                            : undefined,
                                       }}
                                       value={line.materialId}
-                                      onChange={(e) =>
+                                      onChange={(e) => {
+                                        const chosenId = e.target.value;
                                         updateLineField(line.lineId, {
-                                          materialId: e.target.value,
+                                          materialId: chosenId,
+                                          isServiceLine: chosenId ? false : line.isServiceLine,
                                           aiMappingSaved: false,
-                                        })
-                                      }
+                                        });
+                                      }}
                                     />
                                     <div style={{ fontSize: 10.5, color: '#475569', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                                      <span>От фактура: „{line.aiRawDescription}“</span>
-                                      <span className={`badge ${(line.aiConfidencePct ?? 100) < 92 ? 'amber' : 'green'}`} style={{ fontSize: 9.5, padding: '0 5px' }}>
-                                        AI {line.aiConfidencePct}%
-                                      </span>
-                                      {mat && line.aiRawDescription.toLowerCase() !== mat.name.toLowerCase() && !line.aiMappingSaved && (
+                                      {line.vendorSkuCode && (
+                                        <span className="badge slate" style={{ fontSize: 9.5, padding: '0 5px', fontFamily: 'monospace' }}>
+                                          Код: {line.vendorSkuCode}
+                                        </span>
+                                      )}
+                                      {line.isServiceLine && (
+                                        <span className="badge blue" style={{ fontSize: 9.5, padding: '0 5px' }}>
+                                          Услуга / Транспорт
+                                        </span>
+                                      )}
+                                      {(line.vendorDescription || line.aiRawDescription) && (
+                                        <span>
+                                          От фактура: „{line.vendorDescription || line.aiRawDescription}“
+                                        </span>
+                                      )}
+                                      {line.aiConfidencePct !== undefined && (
+                                        <span className={`badge ${line.aiConfidencePct < 92 ? 'amber' : 'green'}`} style={{ fontSize: 9.5, padding: '0 5px' }}>
+                                          AI {line.aiConfidencePct}%
+                                        </span>
+                                      )}
+                                      {!mat && !line.isServiceLine && can('create_material', 3) && !isFinancialLocked && (
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm"
+                                          style={{ padding: '1px 6px', fontSize: 10, borderColor: '#93c5fd', color: '#1d4ed8' }}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            void handleQuickCreateMaterialForLine(line);
+                                          }}
+                                        >
+                                          + Заведи в каталога
+                                        </button>
+                                      )}
+                                      {mat && line.aiRawDescription && line.aiRawDescription.toLowerCase() !== mat.name.toLowerCase() && !line.aiMappingSaved && (
                                         <button
                                           type="button"
                                           className="btn btn-sm"
@@ -4152,9 +4665,9 @@ export function ErpDocumentWorkspace({
                                               (eng, ctx) =>
                                                 eng.updateMaterialDetails(ctx, {
                                                   materialId: mat.id,
-                                                  addSupplierMapping: line.aiRawDescription!,
+                                                  addSupplierMapping: line.vendorDescription || line.aiRawDescription!,
                                                 }),
-                                              `Запомнено съответствие „${line.aiRawDescription}“ -> ${mat.name}.`
+                                              `Запомнено съответствие „${line.vendorDescription || line.aiRawDescription}“ -> ${mat.name}.`
                                             ).then((ok) => {
                                               if (ok) updateLineField(line.lineId, { aiMappingSaved: true });
                                             });
@@ -4197,11 +4710,11 @@ export function ErpDocumentWorkspace({
 
                               {(kind === 'delivery' || kind === 'invoice') && (
                                 <>
-                                  <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>
-                                    {line.qtyOrdered} {u}
+                                  <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: linkedOrder ? undefined : '#94a3b8' }}>
+                                    {linkedOrder ? `${line.qtyOrdered} ${u}` : '-'}
                                   </td>
-                                  <td style={{ whiteSpace: 'nowrap', color: '#475569' }}>
-                                    {line.qtyRemaining} {u}
+                                  <td style={{ whiteSpace: 'nowrap', color: linkedOrder ? '#475569' : '#94a3b8' }}>
+                                    {linkedOrder ? `${line.qtyRemaining} ${u}` : '-'}
                                   </td>
                                   <td onClick={(e) => e.stopPropagation()}>
                                     <ErpUomQtyInput
@@ -4212,6 +4725,7 @@ export function ErpDocumentWorkspace({
                                         updateLineField(line.lineId, {
                                           qtyReceived: v,
                                           qty: v,
+                                          lineTotalOverrideEur: undefined,
                                         })
                                       }
                                     />
@@ -4219,11 +4733,11 @@ export function ErpDocumentWorkspace({
                                   <td
                                     style={{
                                       whiteSpace: 'nowrap',
-                                      fontWeight: 800,
-                                      color: delta === 0 ? '#15803d' : '#dc2626',
+                                      fontWeight: linkedOrder ? 800 : 600,
+                                      color: !linkedOrder ? '#94a3b8' : delta === 0 ? '#15803d' : '#dc2626',
                                     }}
                                   >
-                                    {delta > 0 ? `+${delta}` : delta} {u}
+                                    {linkedOrder ? `${delta > 0 ? `+${delta}` : delta} ${u}` : '-'}
                                   </td>
                                 </>
                               )}
@@ -4375,13 +4889,14 @@ export function ErpDocumentWorkspace({
                                     <input
                                       className="erp-uom-qty-field"
                                       type="number"
-                                      step="0.01"
+                                      step="any"
                                       min="0"
                                       disabled={isFinancialLocked}
                                       value={line.unitPriceEur}
                                       onChange={(e) =>
                                         updateLineField(line.lineId, {
                                           unitPriceEur: Number(e.target.value || 0),
+                                          lineTotalOverrideEur: undefined,
                                         })
                                       }
                                     />

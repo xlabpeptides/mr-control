@@ -357,7 +357,7 @@ export function evaluateThreeWayMatchSummary(input: {
       hasQtyMismatch = true;
       reasons.push(`${label}: к-во фактура (${invQty}) ≠ прието (${recQty})`);
     }
-    if (refPrice > 0 && Math.abs(invPrice - refPrice) > Math.max(0.01, refPrice * 0.005)) {
+    if (input.hasLinkedOrder !== false && refPrice > 0 && Math.abs(invPrice - refPrice) > Math.max(0.01, refPrice * 0.005)) {
       hasPriceMismatch = true;
       reasons.push(
         `${label}: фактурна цена €${Math.round(invPrice * 100) / 100} ≠ договорна/ПОР €${Math.round(refPrice * 100) / 100}`
@@ -368,7 +368,8 @@ export function evaluateThreeWayMatchSummary(input: {
   const orderTotalEur = Math.round((input.explicitOrderTotalEur ?? computedOrderTotalEur) * 100) / 100;
   const invoiceTotalEur = Math.round((input.explicitInvoiceTotalEur ?? computedInvoiceTotalEur) * 100) / 100;
   const varianceEur = Math.round((invoiceTotalEur - orderTotalEur) * 100) / 100;
-  const hasAmountMismatch = Math.abs(varianceEur) > toleranceEur;
+  const hasOrderReference = input.hasLinkedOrder !== false || input.explicitOrderTotalEur !== undefined;
+  const hasAmountMismatch = hasOrderReference && Math.abs(varianceEur) > toleranceEur;
   if (hasAmountMismatch) {
     reasons.push(`Отклонение в сумата: €${varianceEur.toFixed(2)} (толеранс ±€${toleranceEur.toFixed(2)})`);
   }

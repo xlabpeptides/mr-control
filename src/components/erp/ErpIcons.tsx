@@ -200,6 +200,13 @@ export function ErpIcon({
             <path d="M12 7v5l3 2" />
           </>
         );
+      case 'calendar':
+        return (
+          <>
+            <rect x="3" y="5" width="18" height="16" rx="2" />
+            <path d="M16 3v4M8 3v4M3 10h18" />
+          </>
+        );
       case 'check':
         return <path d="m5 12 4 4L19 6" />;
       case 'alert':

@@ -1,5 +1,6 @@
 import type { ErpMaterial, ErpSupplier, KssMappingKind } from './types';
 import { resolveAiBriefingTargetTab, type ErpValidSubTabId } from './routing';
+import { parseDateBgToIso } from './invoiceAiMapper';
 
 export const BGN_TO_EUR_RATE = 1.95583;
 export const AI_CONFIDENCE_THRESHOLD = 92;
@@ -38,12 +39,24 @@ export interface AiParsedInvoiceLine {
 export interface AiInvoiceParseResult {
   supplierName: string;
   supplierEik?: string;
+  supplierVatNumber?: string;
+  supplierAddress?: string;
+  supplierMol?: string;
+  supplierPhone?: string;
+  supplierEmail?: string;
+  supplierBankName?: string;
+  supplierIban?: string;
+  supplierBic?: string;
+  explicitOrderNumber?: string;
   documentNumber?: string;
   documentDate?: string;
   siteCodeOrName?: string;
   warehouseCode?: string;
   currency: 'EUR' | 'BGN';
   convertedFromBgn: boolean;
+  netAmountEur?: number;
+  vatAmountEur?: number;
+  grossAmountEur?: number;
   hasCertificate?: boolean;
   batchNo?: string;
   confidencePct: number;
@@ -348,6 +361,7 @@ export async function callGeminiJson<T>(
     generationConfig: {
       responseMimeType: 'application/json',
       temperature: 0.1,
+      maxOutputTokens: 8192,
     },
   });
 
@@ -555,36 +569,49 @@ export async function aiAnalyzeInvoiceOrReceipt(opts: {
     .join(', ');
 
   const prompt = `Ти си експертен счетоводен и строителен AI анализатор за ARTEKS ERP (България).
-Разчети прикачения документ (входяща фактура или стокова разписка) и върни САМО валиден JSON обект със следната структура:
+Разчети ВСИЧКИ СТРАНИЦИ на прикачения документ (входяща фактура или стокова разписка, вкл. многостранични PDF фактури с 20+ или 50+ позиции) и върни САМО валиден JSON обект със следната структура:
 {
-  "supplierName": "Име на доставчика",
-  "supplierEik": "ЕИК/ДДС номер (само цифри или BG+цифри)",
-  "documentNumber": "Номер на фактурата/разписката (НИКОГА не слагай ЕИК/БУЛСТАТ за номер на документ!)",
-  "documentDate": "YYYY-MM-DD",
-  "siteCodeOrName": "Строителен обект от документа, ако има (напр. OBJ-003, Сграда Авигея, Златен Век)",
-  "warehouseCode": "Склад от документа, ако има (напр. WH-003, WH-CS)",
+  "supplierName": "Точно име на доставчика/издателя на фактурата (НЕ на получателя Артекс!)",
+  "supplierEik": "ЕИК на доставчика (само цифри, без интервали)",
+  "supplierVatNumber": "ДДС номер на доставчика по ЗДДС (напр. BG831924394), ако има",
+  "supplierAddress": "Адрес на управление на доставчика от фактурата, ако има",
+  "supplierMol": "МОЛ / съставител на доставчика, ако има",
+  "supplierPhone": "Телефон на доставчика, ако има",
+  "supplierEmail": "Имейл на доставчика, ако има",
+  "supplierBankName": "Банка на доставчика, ако има",
+  "supplierIban": "IBAN на доставчика, ако има",
+  "supplierBic": "BIC на банката на доставчика, ако има",
+  "explicitOrderNumber": "Попълни САМО ако в документа изрично е вписан номер на наша поръчка (напр. ПОР-...), иначе празен низ \"\"",
+  "documentNumber": "Номер на фактурата/разписката със запазени водещи нули (НИКОГА не слагай ЕИК/БУЛСТАТ за номер на документ!)",
+  "documentDate": "Дата на документа във формат YYYY-MM-DD",
+  "siteCodeOrName": "Попълни САМО ако в самия документ изрично е посочен конкретен строителен обект за доставка. Ако пише само адрес на управление на купувача без конкретен обект, върни празен низ \"\"!",
+  "warehouseCode": "Попълни САМО ако в документа изрично е посочен код на наш склад, иначе празен низ \"\"!",
   "currency": "EUR или BGN",
+  "netAmount": число (данъчна основа без ДДС от рекапитулацията на фактурата, ако има),
+  "vatAmount": число (ДДС сума от рекапитулацията, ако има),
+  "grossAmount": число (обща сума за плащане с ДДС, ако има),
   "hasCertificate": true/false,
   "batchNo": "Партиден номер ако има",
   "confidencePct": 0-100,
   "notes": "Кратък коментар на български за неясноти или липсващи данни",
   "items": [
     {
-      "skuCode": "Точният артикулен/каталожен код от колоната Код/SKU на документа, ако има (напр. ARM-0001, ARM-0002, ELK-0001)",
-      "rawDescription": "Точното описание на артикула от документа (вкл. стомана B500B/B500C и диаметър Ф12/Ф16)",
+      "skuCode": "Точният артикулен/доставчиков код от колоната Код/Ном.№ на документа, ако има (напр. код на доставчика или ARM-0001)",
+      "rawDescription": "Точното пълно описание на артикула или услугата от документа (вкл. транспортни услуги, марки, размери, класове B500B/B500C и диаметри Ф12/Ф16)",
       "quantity": число,
-      "unit": "мярка (т, м³, м², л.м., бр., торба, кг)",
-      "unitPrice": число (единична цена без ДДС във валутата на документа),
+      "unit": "точната мярка от документа (бр., м², м³, т, кг, л.м., торба, палет, ролка, курс, усл.)",
+      "unitPrice": число (единична цена без ДДС във валутата на документа с пълна точност),
+      "lineTotal": число (стойност на реда без ДДС във валутата на документа),
       "confidencePct": 0-100
     }
   ]
 }
-Познати доставчици: ${supplierSummary || 'няма'}.
-Номенклатура (ориентир — спазвай ТОЧНО кодовете ARM-0001.. и диаметрите Ф12 срещу Ф16):
+Познати доставчици в справочника: ${supplierSummary || 'няма'} (ако доставчикът от фактурата НЕ е сред тях, върни реалното му име и ЕИК от документа!).
+Номенклатура (ориентир — спазвай ТОЧНО кодовете ARM-0001.. само ако съответстват, без да преименуваш чужди артикули или транспортни услуги):
 ${catalogSummary}
 ${opts.fileName ? `Име на файла: ${opts.fileName}` : ''}
 ${opts.textHint ? `Допълнителен текст/контекст: ${opts.textHint}` : ''}
-Никога не измисляй несъществуващи редове и никога не променяй диаметър Ф16 на Ф12 или B500B на B500C. Ако снимката е неясна, намали confidencePct под 92.`;
+ЗАДЪЛЖИТЕЛНО: Извлечи АБСОЛЮТНО ВСИЧКИ редове от всички страници на документа (от ред 1 до последния ред, включително транспортни услуги), без да пропускаш или обединяваш позиции! Никога не променяй диаметър Ф16 на Ф12 или B500B на B500C. Ако снимката е неясна, намали confidencePct под 92.`;
 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     { text: prompt },
@@ -596,11 +623,23 @@ ${opts.textHint ? `Допълнителен текст/контекст: ${opts.
   interface RawResp {
     supplierName?: string;
     supplierEik?: string;
+    supplierVatNumber?: string;
+    supplierAddress?: string;
+    supplierMol?: string;
+    supplierPhone?: string;
+    supplierEmail?: string;
+    supplierBankName?: string;
+    supplierIban?: string;
+    supplierBic?: string;
+    explicitOrderNumber?: string;
     documentNumber?: string;
     documentDate?: string;
     siteCodeOrName?: string;
     warehouseCode?: string;
     currency?: string;
+    netAmount?: number;
+    vatAmount?: number;
+    grossAmount?: number;
     hasCertificate?: boolean;
     batchNo?: string;
     confidencePct?: number;
@@ -613,11 +652,16 @@ ${opts.textHint ? `Допълнителен текст/контекст: ${opts.
       unit?: string;
       unitPrice?: number;
       unitPriceEur?: number;
+      lineTotal?: number;
+      lineTotalEur?: number;
       confidencePct?: number;
     }>;
   }
 
-  const res = await callGeminiJson<RawResp>(opts.config, parts, { fetchImpl: opts.fetchImpl });
+  const res = await callGeminiJson<RawResp>(opts.config, parts, {
+    fetchImpl: opts.fetchImpl,
+    timeoutMs: 90000,
+  });
   const raw = res.data || {};
   const curr = normalizeCurrency(raw.currency);
   const convertedFromBgn = curr === 'BGN';
@@ -627,7 +671,21 @@ ${opts.textHint ? `Допълнителен текст/контекст: ${opts.
     .map((it) => {
       const qty = Math.max(0.001, Number(it.quantity || 1));
       const origPrice = Math.max(0, Number(it.unitPrice ?? it.unitPriceEur ?? 0));
-      const eurPrice = convertedFromBgn ? round2(origPrice / BGN_TO_EUR_RATE) : round2(origPrice);
+      const eurPrice = convertedFromBgn
+        ? round2(origPrice / BGN_TO_EUR_RATE)
+        : Number((Number.isFinite(origPrice) ? origPrice : 0).toFixed(4));
+      const rawLineTotal = Number(it.lineTotal ?? it.lineTotalEur ?? 0);
+      const eurExplicitLineTotal =
+        rawLineTotal > 0
+          ? convertedFromBgn
+            ? round2(rawLineTotal / BGN_TO_EUR_RATE)
+            : round2(rawLineTotal)
+          : 0;
+      const computedLineTotal = round2(qty * eurPrice);
+      const finalLineTotalEur =
+        eurExplicitLineTotal > 0 && Math.abs(eurExplicitLineTotal - computedLineTotal) <= 0.05
+          ? eurExplicitLineTotal
+          : computedLineTotal;
       const skuCode = String(it.skuCode || it.code || '').trim() || undefined;
       return {
         skuCode,
@@ -637,7 +695,7 @@ ${opts.textHint ? `Допълнителен текст/контекст: ${opts.
         unitPriceEur: eurPrice,
         originalUnitPrice: origPrice,
         originalCurrency: curr,
-        lineTotalEur: round2(qty * eurPrice),
+        lineTotalEur: finalLineTotalEur,
         confidencePct: Math.min(100, Math.max(10, Math.round(Number(it.confidencePct ?? raw.confidencePct ?? 88)))),
       };
     });
@@ -660,15 +718,38 @@ ${opts.textHint ? `Допълнителен текст/контекст: ${opts.
       ? rawDocNum
       : undefined;
 
+  const normalizedDocDate = raw.documentDate
+    ? parseDateBgToIso(String(raw.documentDate)) || String(raw.documentDate).trim()
+    : undefined;
+
+  const toEurOpt = (val?: number) => {
+    if (val === undefined || val === null || !Number.isFinite(Number(val))) return undefined;
+    const n = Number(val);
+    if (n <= 0) return undefined;
+    return convertedFromBgn ? round2(n / BGN_TO_EUR_RATE) : round2(n);
+  };
+
   return {
     supplierName: String(raw.supplierName || '').trim(),
     supplierEik: raw.supplierEik ? String(raw.supplierEik).trim() : undefined,
+    supplierVatNumber: raw.supplierVatNumber ? String(raw.supplierVatNumber).trim() : undefined,
+    supplierAddress: raw.supplierAddress ? String(raw.supplierAddress).trim() : undefined,
+    supplierMol: raw.supplierMol ? String(raw.supplierMol).trim() : undefined,
+    supplierPhone: raw.supplierPhone ? String(raw.supplierPhone).trim() : undefined,
+    supplierEmail: raw.supplierEmail ? String(raw.supplierEmail).trim() : undefined,
+    supplierBankName: raw.supplierBankName ? String(raw.supplierBankName).trim() : undefined,
+    supplierIban: raw.supplierIban ? String(raw.supplierIban).trim() : undefined,
+    supplierBic: raw.supplierBic ? String(raw.supplierBic).trim() : undefined,
+    explicitOrderNumber: raw.explicitOrderNumber ? String(raw.explicitOrderNumber).trim() : undefined,
     documentNumber: safeDocNum,
-    documentDate: raw.documentDate ? String(raw.documentDate).trim() : undefined,
+    documentDate: normalizedDocDate,
     siteCodeOrName: raw.siteCodeOrName ? String(raw.siteCodeOrName).trim() : undefined,
     warehouseCode: raw.warehouseCode ? String(raw.warehouseCode).trim() : undefined,
     currency: curr,
     convertedFromBgn,
+    netAmountEur: toEurOpt(raw.netAmount),
+    vatAmountEur: toEurOpt(raw.vatAmount),
+    grossAmountEur: toEurOpt(raw.grossAmount),
     hasCertificate: Boolean(raw.hasCertificate),
     batchNo: raw.batchNo ? String(raw.batchNo).trim() : undefined,
     confidencePct,
