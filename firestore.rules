@@ -1,0 +1,102 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Попълнете точния Firebase Auth UID на собственика (от Firebase Console -> Authentication -> Users)
+    // преди финален deploy на правилата в продукция.
+    function ownerUid() {
+      return 'YOUR_FIREBASE_AUTH_UID';
+    }
+
+    function isOwner(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email == 'evgeni.gelov@gmail.com'
+        && (ownerUid() == 'YOUR_FIREBASE_AUTH_UID' || request.auth.uid == ownerUid());
+    }
+
+    // Имейл на автентикирания потребител в малки букви (ключ в erp_access)
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    // Пилотен служител: активен запис users/{ownerUid}/erp_access/{emailLower} = { active: true, role, assignedSiteIds }
+    function isPilotMember(uid) {
+      return request.auth != null
+        && request.auth.token.email != null
+        && exists(/databases/$(database)/documents/users/$(uid)/erp_access/$(authEmailLower()))
+        && get(/databases/$(database)/documents/users/$(uid)/erp_access/$(authEmailLower())).data.active == true;
+    }
+
+    // Собственикът ИЛИ активен пилотен служител с оторизация в erp_access
+    function isAuthorizedMember(uid) {
+      return isOwner(uid) || isPilotMember(uid);
+    }
+
+    // Коренов документ на потребителя (Mr. Control bootstrap)
+    match /users/{uid} {
+      allow read, write: if isOwner(uid);
+    }
+
+    // Общи обекти (споделени между Mr. Control и Arteks ERP via mirrorSiteToMrControl)
+    match /users/{uid}/sites/{siteId} {
+      allow read, write: if isOwner(uid);
+      // Пилотен ТПО / ОКД може да чете и обновява огледалния запис на обекта (редакция на обект)
+      allow read, write: if isPilotMember(uid)
+        && get(/databases/$(database)/documents/users/$(uid)/erp_access/$(authEmailLower())).data.role in ['tpo', 'okd'];
+    }
+
+    // Колекции на Mr. Control
+    match /users/{uid}/photos/{photoId} {
+      allow read, write: if isOwner(uid);
+    }
+    match /users/{uid}/office/{docId} {
+      allow read, write: if isOwner(uid);
+    }
+    match /users/{uid}/registers_suppliers/{docId} {
+      allow read, write: if isOwner(uid);
+    }
+    match /users/{uid}/registers_invoices/{docId} {
+      allow read, write: if isOwner(uid);
+    }
+    match /users/{uid}/registers_machines/{docId} {
+      allow read, write: if isOwner(uid);
+    }
+    match /users/{uid}/registers_subcontractors/{docId} {
+      allow read, write: if isOwner(uid);
+    }
+    match /users/{uid}/registers_documents/{docId} {
+      allow read, write: if isOwner(uid);
+    }
+    match /users/{uid}/document_chunks/{chunkId} {
+      allow read, write: if isOwner(uid);
+    }
+    match /users/{uid}/linear_schedules/{scheduleId} {
+      allow read, write: if isOwner(uid);
+    }
+
+    // Всички Arteks ERP колекции (users/{ownerUid}/erp_*/*) С ИЗКЛЮЧЕНИЕ на erp_audit и erp_access,
+    // за да не се припокрива широкото правило чрез логическо ИЛИ със строгите правила по-долу.
+    match /users/{uid}/{erpCollection}/{docId} {
+      allow read, write: if isAuthorizedMember(uid) && erpCollection.matches('^erp_.*') && erpCollection != 'erp_audit' && erpCollection != 'erp_access';
+    }
+
+    // Оторизация на пилотни служители: пише само собственикът; служителят може да прочете единствено своя запис.
+    match /users/{uid}/erp_access/{emailLower} {
+      allow read: if isOwner(uid) || (request.auth != null && request.auth.token.email != null && authEmailLower() == emailLower);
+      allow write: if isOwner(uid);
+    }
+
+    // Неизменен одитен дневник (append-only по ТЗ v7.2): разрешени са само четене и създаване; update/delete са строго забранени.
+    match /users/{uid}/erp_audit/{docId} {
+      allow read, create: if request.auth != null && request.auth.uid == uid && isOwner(uid);
+      allow read, create: if isPilotMember(uid);
+      allow update, delete: if false;
+    }
+
+    // Изрична забрана за всякакви други пътища
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

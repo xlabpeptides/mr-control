@@ -1,0 +1,37 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Попълнете същия Firebase Auth UID на собственика, както в firestore.rules.
+    function ownerUid() {
+      return 'YOUR_FIREBASE_AUTH_UID';
+    }
+
+    function isOwner(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email == 'evgeni.gelov@gmail.com'
+        && (ownerUid() == 'YOUR_FIREBASE_AUTH_UID' || request.auth.uid == ownerUid());
+    }
+
+    // Пилотен служител: активен запис users/{ownerUid}/erp_access/{emailLower} в Firestore
+    function isPilotMember(uid) {
+      return request.auth != null
+        && request.auth.token.email != null
+        && firestore.exists(/databases/(default)/documents/users/$(uid)/erp_access/$(request.auth.token.email.lower()))
+        && firestore.get(/databases/(default)/documents/users/$(uid)/erp_access/$(request.auth.token.email.lower())).data.active == true;
+    }
+
+    // Доказателства и снимки на щети / доставки / скрап / инспекции (под дървото на собственика)
+    match /users/{uid}/erp-evidence/{allPaths=**} {
+      allow read: if isOwner(uid) || isPilotMember(uid);
+      allow write: if (isOwner(uid) || isPilotMember(uid))
+        && request.resource.size < 15 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*|application/pdf|application/vnd.openxmlformats-officedocument.*|application/vnd.ms-excel|text/csv|text/plain');
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

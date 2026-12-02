@@ -1,44 +1,66 @@
-# Project Blueprint
+# **Проект: „Артекс – Оперативен Контролинг“**
 
-## Overview
+## **Oбщо описание**
 
-This application serves as a multi-functional internal tool for Mr. Pizza, providing role-based access to modules for delivery tracking, accounting, and quality control. The application is built with Next.js, Firebase for authentication and database, and Tailwind CSS for styling, featuring a modern "Liquid Glass Apple Design".
+Това е специализиран мобилен инструмент за теренен одит и картографиране на строителни обекти и складове. Целта на приложението е да осигури бърз, интуитивен и надежден начин за събиране на оперативна информация директно от терен, с фокус върху работа с една ръка, автоматичен запис и офлайн възможности.
 
-## Current Features & Design
+---
 
-*   **Authentication:** Users can register and log in using Firebase Auth.
-*   **Delivery Tracking ("Доставки"):**
-    *   Functionality to upload and parse `.dat` files for delivery reports.
-    *   Calculates and displays detailed delivery data, including driver information, delivery times, and payment details.
-    *   Features a modal (`OrderDetailModal`) to show detailed order mathematics based on the Syrve system.
-    *   The primary interface is located on the main page.
-*   **Admin Panel:** An `/admin` page for user management (viewing users, changing roles, statuses, and departments).
-*   **Design Language:**
-    *   **Glassmorphism:** Key UI containers use a blurred background effect (`bg-white/20 backdrop-blur-xl`).
-    *   **Borders & Shadows:** Elements are defined by subtle borders and deep shadows (`border-white/50 shadow-2xl`).
-    *   **Typography:** A clean, sans-serif font similar to SF Pro is used for clarity.
-    *   **Iconography:** `lucide-react` is used for icons.
+## **Архитектура и Дизайн**
 
-## Plan for Current Request
+*   **UI/UX:** Изчистен, модерен мобилен интерфейс с висок контраст, оптимизиран за работа на открито.
+*   **Данни:** Всяка промяна се запазва автоматично в реално време. Приложението използва комбинация от `localStorage` за офлайн кеширане и `Firebase` за синхронизация в реално време.
+*   **Компоненти:**
+    *   **Карта на обект:** Показва име, прогрес на попълване и брой открити проблеми.
+    *   **Чеклист елемент:** Включва бързи бутони за статус ([Да]/[Не]/[Частично]/[Проблем 🔴]), поле за бележки (с поддръжка на гласово диктуване) и бутон за прикачване на снимки.
+    *   **Навигация:** Ясно разделена на 3 основни секции чрез табове или акордеони за лесен достъп.
+*   **Експорт:** Глобален бутон за експорт на всички събрани данни в JSON формат за лесен анализ.
 
-**Task:** Implement a role-based navigation system and the "Controlling" module skeleton.
+---
 
-**Steps:**
+## **План за Разработка (Текуща Заявка)**
 
-1.  **Create `ControllingModule.tsx`:**
-    *   Build a new component for the "Контролинг" (Controlling) module.
-    *   This component will have a glassmorphic container.
-    *   It will feature two internal tabs: "Нова Проверка" (New Audit) and "Анализ и История" (Analysis & History).
-    *   Skeletons for both tabs will be created with placeholder elements for store selection, date, auditor name, deviations, and a live score.
+### **Фаза 1: Основи и Секция 1 (Обекти и Складове)**
 
-2.  **Restructure `page.tsx` for Role-Based Modules:**
-    *   Convert the existing delivery tracking functionality on the main page into its own component, `DeliveriesModule.tsx`.
-    *   The main `page.tsx` will become a dashboard that fetches the logged-in user's role from Firestore.
-    *   A new sidebar navigation will be implemented.
-    *   The navigation links will be dynamically rendered based on the user's role ('Администратор', 'Доставки', 'Счетоводство', 'Контролинг').
-    *   The main page will use a state variable (`activeModule`) to display the corresponding module (`DeliveriesModule`, `ControllingModule`, etc.) in the content area.
-    *   The default `activeModule` will be the first available module for the user's role.
+1.  **Проектна подготовка:**
+    *   Премахване на старите компоненти, свързани с "Mr. Control".
+    *   Актуализиране на `package.json` с нови зависимости, ако е нужно.
+    *   Дефиниране на нови типове данни в `src/lib/types.ts` за `Site`, `Contact`, `ChecklistItem` и др.
+2.  **Създаване на Начален Екран (`/app/page.tsx`):**
+    *   Изграждане на UI за списъка с обекти ("Моите Обекти и Складове").
+    *   Всеки елемент в списъка ще показва име на обекта, прогрес бар и брой проблеми.
+    *   Добавяне на бутон **„+ Добави нов обект / склад“**.
+3.  **Форма за нов обект:**
+    *   Създаване на нов компонент за формата с полета: Име, Тип, Етап на строеж, GPS, Адрес, Етажи, РЗП.
+    *   Имплементиране на функционалност за взимане на текущи GPS координати.
 
-3.  **Preserve Critical Functionality:**
-    *   Ensure that the file parsing, delivery tracking logic, and Syrve math in the `DeliveriesModule` (formerly `page.tsx`) and `OrderDetailModal` remain 100% intact and functional.
+### **Фаза 2: Секция 2 (Детайлен Преглед на Обект)**
 
+1.  **Създаване на динамичен рутинг:** `app/sites/[id]/page.tsx`.
+2.  **Изграждане на таб/акордеон структура:**
+    *   Таб 1: Хора и Контакти
+    *   Таб 2: Периметър, Входове, Камери
+    *   Таб 3: Склад и Доставки
+    *   Таб 4: Бетон, Арматура и Скрап
+    *   Таб 5: Машини и Инструменти
+    *   Таб 6: График, Чертежи, Подизпълнители
+3.  **Имплементиране на интерактивни чеклисти:**
+    *   Разработване на `ChecklistItem` компонент с бутони за статус, поле за бележки и качване на снимки.
+    *   Интеграция с Firebase/Firestore за автоматично запазване в реално време.
+
+### **Фаза 3: Секция 3 (Въпросник за Офиса)**
+
+1.  **Създаване на нова страница:** `app/office-audit/page.tsx`.
+2.  **Разделяне на въпросите по отдели:**
+    *   ПТО и Архитектура
+    *   Снабдяване
+    *   Петър и "Плюс Минус"
+    *   Счетоводство, GPS, Карти
+3.  **Чеклист за събиране на файлове:** Имплементиране на списък със задачи.
+
+### **Фаза 4: Финални детайли**
+
+1.  **Имплементиране на функционалността за експорт в JSON.**
+2.  **Стилизация и полиране на интерфейса.**
+3.  **Тестване на офлайн функционалността и автоматичното запазване.**
+4.  **Цялостно тестване на приложението на мобилни устройства.**

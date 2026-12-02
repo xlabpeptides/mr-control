@@ -148,3 +148,9 @@ The AI's workflow is iterative, transparent, and responsive to user input.
   4. **Compile & Analyze:** AI runs `npm run lint` and monitors the dev server.
   5. **Preview Check:** AI observes the browser preview for visual and runtime errors.
   6. **Remediation/Report:** If errors are found, AI attempts automatic fixes. If unsuccessful, it reports details to the user.
+
+## Задължително след всеки деплой (изрично изискване на потребителя)
+
+* След всеки успешен `npm run deploy` **винаги** обновявай архивите със сорс кода, без да питаш:
+  1. В корена на проекта пресъздай `ARTEKS_ERP_FULL_SOURCE_CODE.zip` (`src`, `public`, `docs`, `package.json`, `package-lock.json`, `next.config.ts`, `tsconfig.json`, `eslint.config.mjs`, `firebase.json`, `firestore.rules`, `storage.rules`, `README.md`, `blueprint.md`, `GEMINI.md`, `next-env.d.ts`) и `arteks_erp_src_audit.zip` (`src`, `package.json`, `tsconfig.json`, `firebase.json`, `firestore.rules`, `storage.rules`).
+  2. Копирай `ARTEKS_ERP_FULL_SOURCE_CODE.zip` в `~/Desktop/ARTEKS_ERP_FULL_SOURCE_CODE.zip`.

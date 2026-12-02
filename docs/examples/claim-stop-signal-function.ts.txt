@@ -1,0 +1,67 @@
+/**
+ * Firebase Cloud Function v2 — ТЗ т. 2.5: Автоматичен Стоп-сигнал по имейл.
+ * Поставете като `functions/src/index.ts` в Node проект с инсталирани
+ * `firebase-functions` и `firebase-admin` (изисква Blaze план).
+ */
+import { onDocumentWritten } from 'firebase-functions/v2/firestore';
+import { initializeApp } from 'firebase-admin/app';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+
+initializeApp();
+const db = getFirestore();
+
+export const onClaimStopSignalEmail = onDocumentWritten(
+  'users/{uid}/erp_claims/{claimId}',
+  async (event) => {
+    const after = event.data?.after;
+    if (!after || !after.exists) return;
+
+    const claim = after.data() as {
+      code?: string;
+      kind?: string;
+      siteId?: string;
+      amountEur?: number;
+      reason?: string;
+      holdPayment?: boolean;
+      status?: string;
+      stopSignalSentAt?: string;
+      photoAttachmentName?: string;
+    };
+
+    if (!claim.holdPayment || claim.status !== 'pending' || claim.stopSignalSentAt) {
+      return;
+    }
+
+    const { uid, claimId } = event.params;
+    const recipient = process.env.ERP_STOP_SIGNAL_RECIPIENT || 'evgeni.gelov@gmail.com';
+    const subject = `СТОП-СИГНАЛ ${claim.code || claimId}: Задържано плащане (€${claim.amountEur || 0})`;
+    const textBody = [
+      'Автоматичен Стоп-сигнал по ТЗ т. 2.5',
+      `Рекламация №: ${claim.code || claimId}`,
+      `Обект: ${claim.siteId || '—'}`,
+      `Сума за задържане: €${claim.amountEur || 0}`,
+      `Причина: ${claim.reason || 'Констатирана липса/щета'}`,
+      claim.photoAttachmentName ? `Прикачена снимка (Storage): ${claim.photoAttachmentName}` : 'Снимка: не е приложена',
+      '',
+      'Моля не одобрявайте фактурата за плащане до издаване на кредитно известие или подмяна.',
+    ].join('\n');
+
+    await db.collection('mail').add({
+      to: [recipient],
+      message: {
+        subject,
+        text: textBody,
+      },
+      erpMeta: {
+        uid,
+        claimId,
+        claimCode: claim.code || claimId,
+        createdAt: FieldValue.serverTimestamp(),
+      },
+    });
+
+    await after.ref.update({
+      stopSignalSentAt: new Date().toISOString(),
+    });
+  }
+);
