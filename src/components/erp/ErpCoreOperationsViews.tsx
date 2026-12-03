@@ -7121,7 +7121,7 @@ export function ProcurementModuleView({ subTab = 'proc_requests' }: { subTab?: s
  * ========================================================================== */
 
 export function DmaModuleView({ subTab = 'dma_assets' }: { subTab?: string }) {
-  const { state, storageUid, actorCtx, selectedSiteId, can, canSeePrices, lockedSiteId, busy, setDrawer, runMutation } = useErp();
+  const { state, storageUid, actorCtx, selectedSiteId, can, canSeePrices, lockedSiteId, busy, setDrawer, navigateByTarget, runMutation } = useErp();
 
   const [dmaTab, setDmaTab] = useState<'all' | 'formwork' | 'service'>(
     subTab === 'dma_formwork' ? 'formwork' : subTab === 'dma_service' ? 'service' : 'all'
@@ -7298,6 +7298,13 @@ export function DmaModuleView({ subTab = 'dma_assets' }: { subTab?: string }) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            <button
+              type="button"
+              className="btn"
+              onClick={() => navigateByTarget('adm_abc')}
+            >
+              Ревизия на машини
+            </button>
             {can('move_dma', 4) && (
               <button
                 type="button"

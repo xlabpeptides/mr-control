@@ -1152,6 +1152,13 @@ const AUDIT_ACTION_BG_MAP: Record<string, string> = {
   BOOK_INTERNAL_RENTAL: 'Начисляване на вътрешен наем на техника / кофраж',
   RECORD_LABOR_LOG: 'Сменен отчет за собствен труд на бригада',
   DEMO_DATA_RESET: 'Нулиране на тестовите данни',
+  VITANIA_MACHINES_IMPORT: 'Импорт на машини за ревизия (Витания)',
+  MACHINE_INVENTORY_START: 'Стартиране на инвентаризация на машини',
+  MACHINE_INVENTORY_RECOUNT_START: 'Стартиране на доброяване (Кръг 2)',
+  MACHINE_INVENTORY_COMPLETED: 'Финализиране на инвентаризация на машини',
+  MACHINE_INVENTORY_RESET: 'Нулиране и започване отначало на ревизия',
+  MACHINE_INVENTORY_ARCHIVE: 'Отказ / архивиране на ревизия на машини',
+  OPENING_STOCK_IMPORT: 'Импорт на начални складови наличности',
 };
 
 export function fmtAuditActionBg(action?: string): string {

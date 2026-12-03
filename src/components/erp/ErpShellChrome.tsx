@@ -56,6 +56,8 @@ import { ARTEKS_LOGO_DATA_URI } from './ErpBrandLogo';
 import { ErpCombobox } from './ErpCombobox';
 import {
   ErpIcon,
+  exportRowsToCsv,
+  exportRowsToXlsx,
   fmtAuditActionBg,
   fmtAuditSummaryBg,
   fmtEur,
@@ -67,6 +69,11 @@ import {
   fmtUnitConversionLabel,
   OriginBadge,
 } from './ErpIcons';
+import {
+  buildMachineInventoryExportRows,
+  cleanMachineDisplayName,
+  machineConditionLabelBg,
+} from './ErpMachineInventoryView';
 
 const IS_ERP_DEV = process.env.NEXT_PUBLIC_ERP_DEV === '1';
 
@@ -9432,6 +9439,156 @@ export function ErpGlobalDrawer() {
       const site = state.sites.find((s) => s.id === ins.siteId);
       const contacts = resolveSiteResponsibleContacts(state, ins.siteId);
       const riskVal = ins.riskPct ?? Math.max(0, 100 - ins.scorePct);
+      if (ins.kind === 'machine_inventory') {
+        const okCnt = ins.items.filter((x) => x.passed).length;
+        const dmgCnt = ins.items.filter((x) => x.machineCondition === 'damaged').length;
+        const repCnt = ins.items.filter((x) => x.machineCondition === 'in_repair').length;
+        const missCnt = ins.items.filter((x) => x.machineCondition === 'missing').length;
+        const uncheckedCnt = ins.items.filter((x) => x.countedQty === undefined).length;
+        title = `Протокол от инвентаризация на машини · ${ins.code}`;
+        subtitle = `Обект: ${site ? `${site.code} · ${site.name}` : ins.siteName || ins.siteId} · Инспектор: ${ins.completedBy || ins.inspectorName} · Дата: ${new Date(ins.completedAt || ins.createdAt).toLocaleDateString('bg-BG')}`;
+        body = (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="erp-field-grid">
+              <div className="erp-field-box">
+                <div className="erp-field-label">Обект и Статус на ревизията</div>
+                <div className="erp-field-value">
+                  <strong>{site ? `${site.code} · ${site.name}` : ins.siteName || ins.siteId}</strong> ·{' '}
+                  <span className={`badge ${ins.status === 'completed' ? 'green' : 'amber'}`}>
+                    {ins.status === 'completed'
+                      ? 'Приключен протокол'
+                      : ins.status === 'recount'
+                        ? `Доброяване (Кръг ${ins.recountRound || 2})`
+                        : 'Чернова'}
+                  </span>
+                </div>
+              </div>
+              <div className="erp-field-box">
+                <div className="erp-field-label">Обобщение на броенето</div>
+                <div className="erp-field-value">
+                  По система: <strong>{ins.items.length}</strong> · Изправни:{' '}
+                  <strong style={{ color: '#15803d' }}>{okCnt}</strong> · Повредени:{' '}
+                  <strong style={{ color: '#d97706' }}>{dmgCnt}</strong> · На ремонт:{' '}
+                  <strong style={{ color: '#2563eb' }}>{repCnt}</strong> · Липсващи:{' '}
+                  <strong style={{ color: '#dc2626' }}>{missCnt}</strong>
+                  {uncheckedCnt > 0 ? ` · Непроверени: ${uncheckedCnt}` : ''}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() =>
+                  exportRowsToXlsx(
+                    `${ins.code}_машини.xlsx`,
+                    'Инвентаризация',
+                    buildMachineInventoryExportRows(ins)
+                  )
+                }
+              >
+                Експорт Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  exportRowsToCsv(`${ins.code}_машини.csv`, buildMachineInventoryExportRows(ins))
+                }
+              >
+                Експорт CSV
+              </button>
+            </div>
+
+            <div className="panel" style={{ padding: 12 }}>
+              <div style={{ fontWeight: 700, color: 'var(--erp-navy)', marginBottom: 8 }}>
+                Опис на всички машини от ревизията ({ins.items.length}):
+              </div>
+              <div className="table-wrap">
+                <table className="erp-table">
+                  <thead>
+                    <tr>
+                      <th>Инв. код</th>
+                      <th>Машина</th>
+                      <th>По система</th>
+                      <th>Преброено</th>
+                      <th>Състояние</th>
+                      <th>Сервиз / Бележка / Снимки</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ins.items.map((it, idx) => (
+                      <tr key={it.id || it.itemId || idx}>
+                        <td>
+                          <strong style={{ fontFamily: 'monospace' }}>{it.inventoryCode || '-'}</strong>
+                        </td>
+                        <td>
+                          <strong>{cleanMachineDisplayName(it.label, it.inventoryCode)}</strong>
+                          {it.machineCategory && (
+                            <div style={{ fontSize: 11, color: '#64748b' }}>{it.machineCategory}</div>
+                          )}
+                        </td>
+                        <td>
+                          {it.expectedQty ?? 1} {it.unit || 'бр.'}
+                        </td>
+                        <td>
+                          <strong>
+                            {it.countedQty !== undefined ? `${it.countedQty} ${it.unit || 'бр.'}` : 'непроверена'}
+                          </strong>
+                          {it.round1Qty !== undefined && (
+                            <div style={{ fontSize: 11, color: '#64748b' }}>Кръг 1: {it.round1Qty}</div>
+                          )}
+                        </td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              it.passed
+                                ? 'green'
+                                : it.machineCondition === 'damaged'
+                                  ? 'amber'
+                                  : it.machineCondition === 'in_repair'
+                                    ? 'blue'
+                                    : 'red'
+                            }`}
+                          >
+                            {machineConditionLabelBg(it)}
+                          </span>
+                        </td>
+                        <td style={{ fontSize: 12 }}>
+                          {it.serviceLocation && (
+                            <div style={{ color: '#1e40af', fontWeight: 700 }}>
+                              Сервиз: {it.serviceLocation}
+                            </div>
+                          )}
+                          {it.repairVerificationNote && (
+                            <div>Проверка: {it.repairVerificationNote}</div>
+                          )}
+                          {it.note && <div>{it.note}</div>}
+                          {!it.serviceLocation && !it.repairVerificationNote && !it.note && '-'}
+                          {(it.photos || []).length > 0 && (
+                            <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+                              {(it.photos || []).map((ph) => (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  key={ph.id}
+                                  src={ph.url}
+                                  alt={ph.name || 'Снимка'}
+                                  style={{ height: 36, borderRadius: 4, border: '1px solid #cbd5e1' }}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      } else {
       title = `Картон на ОКД Ревизия / Чеклист · ${ins.code}`;
       subtitle = `${fmtStatusBg(ins.kind)} · Инспектор: ${ins.inspectorName} · Дата: ${new Date(ins.createdAt).toLocaleDateString('bg-BG')}`;
       body = (
@@ -9606,6 +9763,7 @@ export function ErpGlobalDrawer() {
           </div>
         </div>
       );
+      }
     }
   } else if (drawer.kind === 'profile') {
     const roleDef = ERP_ROLES[effectiveRole];

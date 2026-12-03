@@ -79,7 +79,41 @@ test('Витания (95 машини): импорт само за Витани�
     assert.equal(cur?.qty, prev.qty);
   }
 
-  // 3) Старт на инвентаризация (snapshot на 95 машини)
+  // 3) Старт на инвентаризация (snapshot на 95 машини) + тест на 1 преброена машина и „Започни отначало“ (0/95)
+  const testDraft = await engine.startMachineInventory(ownerCtx(), { siteId: 'SITE-AV03' });
+  assert.equal(testDraft.items.length, 95);
+
+  // Преброяваме тестово само 1 машина (както при тест преди отиване на обекта)
+  const oneCounted = testDraft.items.map((it, idx) =>
+    idx === 0
+      ? { ...it, countedQty: 1, machineCondition: 'ok' as const, note: 'Тестова проба' }
+      : it
+  );
+  await engine.saveMachineInventoryProgress(ownerCtx(), {
+    inspectionId: testDraft.id,
+    items: oneCounted,
+  });
+
+  // Нулиране („Започни отначало 0/95“) за реалната ревизия на обекта
+  const resetRes = await engine.resetMachineInventory(ownerCtx(), {
+    inspectionId: testDraft.id,
+  });
+  assert.equal(resetRes.status, 'draft');
+  assert.equal(resetRes.recountRound, 1);
+  assert.equal(resetRes.items.length, 95);
+  assert.equal(
+    resetRes.items.filter((x) => x.countedQty !== undefined).length,
+    0,
+    'След нулиране всички 95 машини трябва да са непроверени (0/95)'
+  );
+  assert.equal(resetRes.items[0].note, undefined);
+
+  // Отказване на черновата (архивиране) и стартиране на нова реална инвентаризация
+  const cancelled = await engine.archiveMachineInventory(ownerCtx(), {
+    inspectionId: resetRes.id,
+  });
+  assert.equal(cancelled.archived, true);
+
   const started = await engine.startMachineInventory(ownerCtx(), { siteId: 'SITE-AV03' });
   assert.equal(started.kind, 'machine_inventory');
   assert.equal(started.status, 'draft');

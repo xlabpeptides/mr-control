@@ -1637,6 +1637,7 @@ export interface ErpInspection {
   completedAt?: string;
   completedBy?: string;
   createdAt: string;
+  archived?: boolean;
   recordOrigin?: RecordOrigin;
 }
 

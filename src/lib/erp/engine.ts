@@ -9271,6 +9271,124 @@ export class ErpEngine {
     });
   }
 
+  /**
+   * Нулира активна чернова/доброяване на машинна ревизия (започване начисто от 0 / N на обекта),
+   * като опреснява и моментната снимка спрямо текущите активни машини на обекта.
+   */
+  async resetMachineInventory(
+    ctx: ActorContext,
+    input: { inspectionId: string }
+  ): Promise<ErpInspection> {
+    const effective = assertAuthorized(ctx, 'create_inspection', 10);
+    const dmaAssets = await this.repo.listAll<ErpDmaAsset>('erp_dma');
+
+    return this.runOriginTx(ctx, async (tx) => {
+      const existing = await tx.get<ErpInspection>('erp_inspections', input.inspectionId);
+      if (!existing) throw new NotFoundError('Ревизията не е намерена.');
+      if (existing.status === 'completed') {
+        throw new ValidationError('Финализирана ревизия не може да се нулира. Стартирайте нова ревизия.');
+      }
+
+      const siteMachines = dmaAssets
+        .filter((d) => !d.archived && d.siteId === existing.siteId)
+        .sort((a, b) => a.inventoryNo.localeCompare(b.inventoryNo, 'bg', { numeric: true }));
+
+      const freshItems: ErpInspectionItem[] =
+        siteMachines.length > 0
+          ? siteMachines.map((m, idx) => {
+              const expected = Number(m.expectedQty ?? 1);
+              return {
+                id: m.id,
+                itemId: m.id,
+                sectionCode: String(idx + 1),
+                sectionTitle: m.equipmentCategory || 'Машини и инструменти',
+                section: m.equipmentCategory || 'Машини и инструменти',
+                label: m.name,
+                inventoryCode: m.inventoryNo,
+                machineCategory: m.equipmentCategory || 'Машини и инструменти',
+                unit: m.unit || 'бр.',
+                expectedQty: expected,
+                countedQty: undefined,
+                machineCondition: undefined,
+                passed: false,
+                photos: [],
+              };
+            })
+          : existing.items.map((it) => ({
+              id: it.id,
+              itemId: it.itemId,
+              sectionCode: it.sectionCode,
+              sectionTitle: it.sectionTitle,
+              section: it.section,
+              label: it.label,
+              inventoryCode: it.inventoryCode,
+              machineCategory: it.machineCategory,
+              unit: it.unit || 'бр.',
+              expectedQty: Number(it.expectedQty ?? 1),
+              countedQty: undefined,
+              machineCondition: undefined,
+              passed: false,
+              photos: [],
+            }));
+
+      const prevChecked = existing.items.filter((x) => x.countedQty !== undefined).length;
+      const resetDoc: ErpInspection = {
+        ...existing,
+        items: freshItems,
+        status: 'draft',
+        recountRound: 1,
+        scorePct: 0,
+        riskPct: 100,
+        findingsCount: freshItems.length,
+        createdAt: nowIso(),
+      };
+      tx.set('erp_inspections', resetDoc.id, resetDoc);
+
+      this.pushAudit(tx, ctx, effective, {
+        action: 'MACHINE_INVENTORY_RESET',
+        module: 10,
+        entityType: 'inspection',
+        entityId: resetDoc.id,
+        entityLabel: resetDoc.code,
+        siteId: resetDoc.siteId,
+        beforeSummary: `проверени преди нулиране: ${prevChecked}/${existing.items.length}`,
+        afterSummary: `започната отначало: 0/${freshItems.length} позиции`,
+      });
+      return resetDoc;
+    });
+  }
+
+  /**
+   * Отказва тестова чернова или архивира тестова приключена ревизия на машини.
+   */
+  async archiveMachineInventory(
+    ctx: ActorContext,
+    input: { inspectionId: string }
+  ): Promise<ErpInspection> {
+    const effective = assertAuthorized(ctx, 'create_inspection', 10);
+    return this.runOriginTx(ctx, async (tx) => {
+      const existing = await tx.get<ErpInspection>('erp_inspections', input.inspectionId);
+      if (!existing) throw new NotFoundError('Ревизията не е намерена.');
+      const updated: ErpInspection = {
+        ...existing,
+        archived: true,
+      };
+      tx.set('erp_inspections', updated.id, updated);
+
+      this.pushAudit(tx, ctx, effective, {
+        action: 'MACHINE_INVENTORY_ARCHIVE',
+        module: 10,
+        entityType: 'inspection',
+        entityId: updated.id,
+        entityLabel: updated.code,
+        siteId: updated.siteId,
+        beforeSummary: `статус: ${existing.status}`,
+        afterSummary: 'архивирана ревизия на машини',
+      });
+      return updated;
+    });
+  }
+
   async updateGlobalSettings(
     ctx: ActorContext,
     patch: Partial<GlobalSettings>

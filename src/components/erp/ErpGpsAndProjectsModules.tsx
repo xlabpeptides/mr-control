@@ -2218,7 +2218,8 @@ export function AdminAnalyticsScheduleView({
   const [alarmSearch, setAlarmSearch] = useState<string>('');
   const [resolvingAlarmId, setResolvingAlarmId] = useState<string | null>(null);
 
-  // „Ревизии на обекти“ (adm_inspections) states
+  // „Ревизии на обекти“ (adm_inspections) & „Инвентаризации“ (adm_abc) states
+  const [abcSubTab, setAbcSubTab] = useState<'machines' | 'abc'>('machines');
   const [inspSubTab, setInspSubTab] = useState<
     'registry' | 'prescriptions' | 'analytics' | 'machines_inventory'
   >('registry');
@@ -3645,9 +3646,9 @@ export function AdminAnalyticsScheduleView({
     subTab === 'adm_approvals'
       ? 'Одобрения сторно, фактури, рекламации и VIP лимити'
       : subTab === 'adm_inspections'
-        ? 'Ревизии на обекти · 20-точков ОКД чеклист, предписания и анализ'
+        ? 'Ревизии на обекти · 20-точков ОКД чеклист, машинна инвентаризация и предписания'
         : subTab === 'adm_abc'
-          ? 'Слепи ABC инвентаризации'
+          ? 'Инвентаризации · Ревизия на машини (ДМА) и складов ABC контрол'
           : subTab === 'adm_limits'
             ? 'Аларми и отклонения'
             : subTab === 'adm_import'
@@ -3676,9 +3677,10 @@ export function AdminAnalyticsScheduleView({
     total: totalPendingApprovals,
   } = getPendingApprovalEntities(state, selectedSiteId);
   const filteredInspections = state.inspections.filter((i) => {
+    if (i.archived) return false;
     if (subTab === 'adm_abc') return i.kind === 'abc_inventory';
     if (subTab === 'adm_inspections') {
-      return i.kind !== 'abc_inventory' && i.kind !== 'machine_inventory';
+      return i.kind !== 'abc_inventory';
     }
     return true;
   });
@@ -7249,74 +7251,111 @@ export function AdminAnalyticsScheduleView({
       {/* 3-TAB OKD INSPECTIONS CENTER („Ревизии на обекти“) & ABC Cycle Inventory */}
       {(showInspections || showAbc) && (() => {
         if (subTab === 'adm_abc') {
+          const machineInspCount = state.inspections.filter(
+            (i) => !i.archived && i.kind === 'machine_inventory' && i.status === 'completed'
+          ).length;
           return (
-            <div className="panel">
-              <div className="panel-head">
-                <span className="panel-title">
-                  Слепи ABC Инвентаризации ({filteredInspections.length})
-                </span>
-                {can('create_inspection', 10) && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => {
-                      setAbcSubmittedResult(null);
-                      setAbcCounts({});
-                      setAbcModalOpen(true);
-                    }}
-                  >
-                    + Сляпа ABC Инвентаризация
-                  </button>
-                )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className={`tab-pill ${abcSubTab === 'machines' ? 'active' : ''}`}
+                  onClick={() => setAbcSubTab('machines')}
+                >
+                  Ревизия на машини и оборудване ({machineInspCount} протокола)
+                </button>
+                <button
+                  type="button"
+                  className={`tab-pill ${abcSubTab === 'abc' ? 'active' : ''}`}
+                  onClick={() => setAbcSubTab('abc')}
+                >
+                  Слепи ABC складови инвентаризации ({filteredInspections.length})
+                </button>
               </div>
-              <div className="table-wrap">
-                <table className="erp-table">
-                  <thead>
-                    <tr>
-                      <th>Код</th>
-                      <th>Склад / Клас</th>
-                      <th>Инспектор</th>
-                      <th>Точност / Отклонения</th>
-                      <th>Статус</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredInspections.map((i) => (
-                      <tr
-                        key={i.id}
-                        className="clickable-row"
-                        onClick={() => setDrawer({ kind: 'inspection', id: i.id })}
+
+              {abcSubTab === 'machines' ? (
+                <ErpMachineInventoryView />
+              ) : (
+                <div className="panel">
+                  <div className="panel-head">
+                    <span className="panel-title">
+                      Слепи ABC Инвентаризации ({filteredInspections.length})
+                    </span>
+                    {can('create_inspection', 10) && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => {
+                          setAbcSubmittedResult(null);
+                          setAbcCounts({});
+                          setAbcModalOpen(true);
+                        }}
                       >
-                        <td>
-                          <strong style={{ fontFamily: 'monospace', fontSize: 12 }}>{i.code}</strong>
-                        </td>
-                        <td>
-                          <span className="badge blue">{fmtStatusBg(i.kind)}</span> Клас {i.abcClass || 'A'}
-                        </td>
-                        <td>
-                          <strong style={{ color: 'var(--erp-navy)' }}>{i.inspectorName}</strong>
-                        </td>
-                        <td>
-                          <strong>{i.scorePct}%</strong> ({i.findingsCount} отклонения)
-                        </td>
-                        <td>
-                          <span className="badge green">{fmtStatusBg(i.status)}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                        + Сляпа ABC Инвентаризация
+                      </button>
+                    )}
+                  </div>
+                  <div className="table-wrap">
+                    <table className="erp-table">
+                      <thead>
+                        <tr>
+                          <th>Код</th>
+                          <th>Склад / Клас</th>
+                          <th>Инспектор</th>
+                          <th>Точност / Отклонения</th>
+                          <th>Статус</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredInspections.map((i) => (
+                          <tr
+                            key={i.id}
+                            className="clickable-row"
+                            onClick={() => setDrawer({ kind: 'inspection', id: i.id })}
+                          >
+                            <td>
+                              <strong style={{ fontFamily: 'monospace', fontSize: 12 }}>{i.code}</strong>
+                            </td>
+                            <td>
+                              <span className="badge blue">{fmtStatusBg(i.kind)}</span> Клас {i.abcClass || 'A'}
+                            </td>
+                            <td>
+                              <strong style={{ color: 'var(--erp-navy)' }}>{i.inspectorName}</strong>
+                            </td>
+                            <td>
+                              <strong>{i.scorePct}%</strong> ({i.findingsCount} отклонения)
+                            </td>
+                            <td>
+                              <span className="badge green">{fmtStatusBg(i.status)}</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           );
         }
 
+        const okdChecklistInspections = state.inspections.filter(
+          (i) =>
+            !i.archived &&
+            i.kind !== 'abc_inventory' &&
+            i.kind !== 'machine_inventory' &&
+            matchesErpScope(selectedSiteId, i.siteId)
+        );
+
         const okdInspections = state.inspections.filter(
-          (i) => i.kind !== 'abc_inventory' && matchesErpScope(selectedSiteId, i.siteId)
+          (i) =>
+            !i.archived &&
+            i.kind !== 'abc_inventory' &&
+            matchesErpScope(selectedSiteId, i.siteId)
         );
 
         const todayIso = '2026-11-14';
-        const allPrescriptions = okdInspections.flatMap((ins) => {
+        const allPrescriptions = okdChecklistInspections.flatMap((ins) => {
           const site = state.sites.find((s) => s.id === ins.siteId);
           const contacts = resolveSiteResponsibleContacts(state, ins.siteId);
           return (ins.items || [])
@@ -7377,10 +7416,10 @@ export function AdminAnalyticsScheduleView({
         ).length;
         const overduePrescriptionsCount = allPrescriptions.filter((p) => p.isOverdue).length;
         const avgCompliancePct =
-          okdInspections.length > 0
+          okdChecklistInspections.length > 0
             ? Math.round(
-                okdInspections.reduce((acc, i) => acc + (i.scorePct || 0), 0) /
-                  okdInspections.length
+                okdChecklistInspections.reduce((acc, i) => acc + (i.scorePct || 0), 0) /
+                  okdChecklistInspections.length
               )
             : 100;
 
@@ -7389,7 +7428,11 @@ export function AdminAnalyticsScheduleView({
           .filter((s) => !s.archived)
           .map((s) => {
             const siteInspe = state.inspections.filter(
-              (i) => i.kind !== 'abc_inventory' && i.siteId === s.id
+              (i) =>
+                !i.archived &&
+                i.kind !== 'abc_inventory' &&
+                (i.kind !== 'machine_inventory' || i.status === 'completed') &&
+                i.siteId === s.id
             );
             const avgScore =
               siteInspe.length > 0
@@ -7625,6 +7668,7 @@ export function AdminAnalyticsScheduleView({
                       {filteredRegistry.map((i) => {
                         const st = state.sites.find((s) => s.id === i.siteId);
                         const risk = i.riskPct ?? Math.max(0, 100 - i.scorePct);
+                        const isMachineInv = i.kind === 'machine_inventory';
                         return (
                           <tr
                             key={i.id}
@@ -7635,8 +7679,13 @@ export function AdminAnalyticsScheduleView({
                               <strong style={{ fontFamily: 'monospace', fontSize: 12.5 }}>
                                 {i.code}
                               </strong>
-                              <div style={{ fontSize: 11, color: '#64748b' }}>
-                                {i.createdAt.slice(0, 10)}
+                              <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginTop: 2, flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: 11, color: '#64748b' }}>
+                                  {(i.completedAt || i.createdAt).slice(0, 10)}
+                                </span>
+                                <span className={`badge ${isMachineInv ? 'blue' : 'slate'}`} style={{ fontSize: 10 }}>
+                                  {isMachineInv ? 'Ревизия машини' : 'ОКД 20 точки'}
+                                </span>
                               </div>
                             </td>
                             <td>
@@ -7667,21 +7716,47 @@ export function AdminAnalyticsScheduleView({
                               </span>
                             </td>
                             <td>
-                              <strong>{i.findingsCount}</strong> констатирани
+                              <strong>{i.findingsCount}</strong>{' '}
+                              {isMachineInv ? 'разминавания' : 'констатирани'}
                             </td>
                             <td>
-                              <span className={`badge ${i.status === 'completed' ? 'green' : 'amber'}`}>
-                                {i.status === 'completed' ? 'Приключена' : 'Отворени предписания'}
+                              <span
+                                className={`badge ${
+                                  i.status === 'completed'
+                                    ? 'green'
+                                    : i.status === 'recount'
+                                      ? 'amber'
+                                      : isMachineInv
+                                        ? 'blue'
+                                        : 'amber'
+                                }`}
+                              >
+                                {i.status === 'completed'
+                                  ? 'Приключена'
+                                  : isMachineInv
+                                    ? i.status === 'recount'
+                                      ? `Доброяване (Кръг ${i.recountRound || 2})`
+                                      : 'Активна чернова'
+                                    : 'Отворени предписания'}
                               </span>
                             </td>
                             <td onClick={(e) => e.stopPropagation()}>
-                              <div style={{ display: 'flex', gap: 6 }}>
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                {isMachineInv && i.status !== 'completed' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-primary"
+                                    onClick={() => setInspSubTab('machines_inventory')}
+                                  >
+                                    Продължи броенето
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="btn btn-sm"
                                   onClick={() => setDrawer({ kind: 'inspection', id: i.id })}
                                 >
-                                  Преглед / Доклад
+                                  {isMachineInv ? 'Протокол' : 'Преглед / Доклад'}
                                 </button>
                               </div>
                             </td>

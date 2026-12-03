@@ -4870,7 +4870,7 @@
 }
 
 /* ============================================================================
-   MOBILE-FIRST ИНВЕНТАРИЗАЦИЯ НА МАШИНИ (ТЕЛЕФОН 375px - 430px)
+   MODERNIZED ACUMATICA MOBILE-FIRST ИНВЕНТАРИЗАЦИЯ НА МАШИНИ (375px - DESKTOP)
    ============================================================================ */
 .arteks-erp-root .mi-root {
   display: flex;
@@ -4878,17 +4878,148 @@
   gap: 12px;
   max-width: 100%;
   overflow-x: clip;
+  padding-bottom: 16px;
 }
 
-.arteks-erp-root .mi-sticky-bar {
-  position: sticky;
-  top: 52px;
-  z-index: 25;
+/* Acumatica Command Header */
+.arteks-erp-root .mi-command-card {
   background: #ffffff;
   border: 1px solid #cbd5e1;
-  border-radius: 12px;
+  border-top: 3px solid #0f294a;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(15, 41, 74, 0.05);
+  overflow: hidden;
+}
+
+.arteks-erp-root .mi-command-top {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #e2e8f0;
+  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+}
+
+.arteks-erp-root .mi-command-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.arteks-erp-root .mi-command-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: #0f294a;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.arteks-erp-root .mi-command-sub {
+  font-size: 12px;
+  color: #475569;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 3-Tab Acumatica Workspace Navigation */
+.arteks-erp-root .mi-workspace-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 10px;
+  background: #f1f5f9;
+  border-bottom: 1px solid #cbd5e1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.arteks-erp-root .mi-workspace-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.arteks-erp-root .mi-ws-tab {
+  min-height: 42px;
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.arteks-erp-root .mi-ws-tab:hover {
+  color: #0f294a;
+  background: rgba(255, 255, 255, 0.6);
+}
+.arteks-erp-root .mi-ws-tab.active {
+  color: #0f294a;
+  background: #ffffff;
+  border-bottom-color: #0b4f8a;
+  font-weight: 800;
+}
+
+/* Acumatica 3-Step Workflow Strip */
+.arteks-erp-root .mi-step-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #f8fafc;
+  font-size: 11.5px;
+  color: #475569;
+  flex-wrap: wrap;
+}
+
+.arteks-erp-root .mi-steps-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.arteks-erp-root .mi-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #e2e8f0;
+  color: #475569;
+  font-weight: 700;
+  font-size: 11px;
+}
+.arteks-erp-root .mi-step-pill.active {
+  background: #0f294a;
+  color: #ffffff;
+}
+.arteks-erp-root .mi-step-pill.done {
+  background: #dcfce7;
+  color: #166534;
+}
+
+/* Sticky Mobile Control Deck */
+.arteks-erp-root .mi-sticky-bar {
+  position: sticky;
+  top: 48px;
+  z-index: 25;
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(8px);
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
   padding: 10px 12px;
-  box-shadow: 0 6px 18px rgba(15, 41, 74, 0.08);
+  box-shadow: 0 6px 16px rgba(15, 41, 74, 0.08);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -4896,24 +5027,91 @@
 
 .arteks-erp-root .mi-search-row {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
 }
 
-.arteks-erp-root .mi-search-input {
+.arteks-erp-root .mi-search-wrap {
+  position: relative;
   flex: 1;
   min-width: 0;
-  min-height: 44px;
-  font-size: 15px;
-  padding: 8px 12px;
-  border-radius: 10px;
+  display: flex;
+  align-items: center;
+}
+
+.arteks-erp-root .mi-search-icon {
+  position: absolute;
+  left: 11px;
+  color: #64748b;
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.arteks-erp-root .mi-search-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  font-size: 16px;
+  padding: 7px 34px 7px 34px;
+  border-radius: 8px;
   border: 1.5px solid #94a3b8;
   background: #f8fafc;
+  color: #0f172a;
 }
 .arteks-erp-root .mi-search-input:focus {
   outline: none;
   border-color: #0b4f8a;
   background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(11, 79, 138, 0.12);
+}
+
+.arteks-erp-root .mi-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 0;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Horizontal Thumb-Scrollable Category Strip */
+.arteks-erp-root .mi-cat-scroll {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.arteks-erp-root .mi-cat-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.arteks-erp-root .mi-cat-pill {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.arteks-erp-root .mi-cat-pill.active {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
 }
 
 .arteks-erp-root .mi-progress-row {
@@ -4922,14 +5120,15 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   color: #0f294a;
+  font-variant-numeric: tabular-nums;
 }
 
 .arteks-erp-root .mi-progress-track {
   width: 100%;
-  height: 7px;
+  height: 6px;
   border-radius: 999px;
   background: #e2e8f0;
   overflow: hidden;
@@ -4940,51 +5139,72 @@
   transition: width 0.2s ease;
 }
 
+/* Acumatica Segmented Filter Pills */
 .arteks-erp-root .mi-chips-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
 }
 
 .arteks-erp-root .mi-chip {
-  min-height: 38px;
-  padding: 6px 11px;
-  border-radius: 999px;
+  min-height: 36px;
+  padding: 5px 6px;
+  border-radius: 7px;
   border: 1px solid #cbd5e1;
   background: #f8fafc;
   color: #334155;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 .arteks-erp-root .mi-chip.active {
-  background: #0b4f8a;
-  border-color: #0b4f8a;
+  background: #0f294a;
+  border-color: #0f294a;
   color: #ffffff;
 }
 
+/* Machine Cards Grid/List */
 .arteks-erp-root .mi-cards-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .arteks-erp-root .mi-card {
   background: #ffffff;
-  border: 1.5px solid #dbe4ef;
-  border-radius: 12px;
-  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid #94a3b8;
+  border-radius: 10px;
+  padding: 11px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+  gap: 9px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 .arteks-erp-root .mi-card.is-ok {
-  border-color: #86efac;
-  background: #f7fef9;
+  border-color: #bbf7d0;
+  border-left-color: #16a34a;
+  background: #f8fef9;
+}
+.arteks-erp-root .mi-card.is-damaged {
+  border-color: #fde68a;
+  border-left-color: #d97706;
+  background: #fffdf5;
+}
+.arteks-erp-root .mi-card.is-repair {
+  border-color: #bfdbfe;
+  border-left-color: #2563eb;
+  background: #f8fbff;
 }
 .arteks-erp-root .mi-card.is-diff {
-  border-color: #fca5a5;
+  border-color: #fecaca;
+  border-left-color: #dc2626;
   background: #fff8f8;
 }
 
@@ -4992,122 +5212,176 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .arteks-erp-root .mi-code-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 5px 10px;
-  border-radius: 8px;
+  min-width: 52px;
+  padding: 4px 8px;
+  border-radius: 6px;
   background: #0f294a;
   color: #ffffff;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 800;
   letter-spacing: 0.02em;
   flex-shrink: 0;
 }
 
 .arteks-erp-root .mi-machine-name {
-  font-size: 14.5px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 800;
   color: #0f172a;
-  line-height: 1.3;
+  line-height: 1.28;
   word-break: break-word;
 }
 
 .arteks-erp-root .mi-machine-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 10px;
-  font-size: 12px;
+  gap: 4px 8px;
+  font-size: 11.5px;
   color: #475569;
   align-items: center;
+  margin-top: 2px;
 }
 
-.arteks-erp-root .mi-quick-actions {
+/* Unified 4-State Primary Touch Bar (Zero Duplication) */
+.arteks-erp-root .mi-state-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.arteks-erp-root .mi-state-btn {
+  min-height: 42px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 6px 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  transition: all 0.12s ease;
+}
+.arteks-erp-root .mi-state-btn.active-ok {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.25);
+}
+.arteks-erp-root .mi-state-btn.active-damaged {
+  background: #d97706;
+  border-color: #b45309;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(217, 119, 6, 0.25);
+}
+.arteks-erp-root .mi-state-btn.active-repair {
+  background: #2563eb;
+  border-color: #1d4ed8;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+}
+.arteks-erp-root .mi-state-btn.active-missing {
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
+}
+
+/* Secondary Compact Utility Row */
+.arteks-erp-root .mi-card-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.arteks-erp-root .mi-tool-pill {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.arteks-erp-root .mi-tool-pill.has-data {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
 }
 
 .arteks-erp-root .mi-touch-btn {
-  min-height: 44px;
-  border-radius: 10px;
+  min-height: 42px;
+  border-radius: 8px;
   border: 1.5px solid #cbd5e1;
   background: #f8fafc;
   color: #0f172a;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 10px;
+  padding: 7px 12px;
   cursor: pointer;
-}
-.arteks-erp-root .mi-touch-btn.is-present-active {
-  background: #16a34a;
-  border-color: #15803d;
-  color: #ffffff;
-}
-.arteks-erp-root .mi-touch-btn.is-missing-active {
-  background: #dc2626;
-  border-color: #b91c1c;
-  color: #ffffff;
-}
-.arteks-erp-root .mi-touch-btn.is-damaged-active {
-  background: #d97706;
-  border-color: #b45309;
-  color: #ffffff;
 }
 
 .arteks-erp-root .mi-qty-stepper {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .arteks-erp-root .mi-stepper-btn {
-  min-width: 44px;
-  min-height: 44px;
-  border-radius: 10px;
-  border: 1.5px solid #cbd5e1;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
   background: #ffffff;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 800;
   color: #0f294a;
   cursor: pointer;
 }
 
 .arteks-erp-root .mi-qty-input {
-  width: 68px;
-  min-height: 44px;
+  width: 56px;
+  min-height: 36px;
   text-align: center;
   font-size: 16px;
   font-weight: 800;
-  border-radius: 10px;
-  border: 1.5px solid #94a3b8;
+  border-radius: 7px;
+  border: 1px solid #94a3b8;
   background: #ffffff;
 }
 
-.arteks-erp-root .mi-cond-row {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
-}
-
 .arteks-erp-root .mi-cond-btn {
-  min-height: 44px;
-  border-radius: 8px;
+  min-height: 38px;
+  border-radius: 7px;
   border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  font-size: 12.5px;
+  background: #ffffff;
+  font-size: 12px;
   font-weight: 700;
   color: #334155;
-  padding: 6px 8px;
+  padding: 5px 8px;
   cursor: pointer;
   text-align: center;
 }
@@ -5135,18 +5409,11 @@
 .arteks-erp-root .mi-repair-box {
   background: #eff6ff;
   border: 1px solid #93c5fd;
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.arteks-erp-root .mi-card-footer {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
 }
 
 .arteks-erp-root .mi-thumbs {
@@ -5156,9 +5423,9 @@
 }
 .arteks-erp-root .mi-thumb-wrap {
   position: relative;
-  width: 56px;
-  height: 56px;
-  border-radius: 8px;
+  width: 54px;
+  height: 54px;
+  border-radius: 7px;
   overflow: hidden;
   border: 1px solid #cbd5e1;
 }
@@ -5184,28 +5451,83 @@
   line-height: 1;
 }
 
+/* Sticky Acumatica Bottom Summary Bar */
 .arteks-erp-root .mi-bottom-bar {
   position: sticky;
-  bottom: 10px;
+  bottom: 8px;
   z-index: 20;
   background: #0f294a;
   color: #ffffff;
-  border-radius: 12px;
-  padding: 10px 12px;
+  border-radius: 10px;
+  padding: 10px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  box-shadow: 0 8px 24px rgba(15, 41, 74, 0.25);
+  box-shadow: 0 8px 24px rgba(15, 41, 74, 0.28);
 }
 
-@media (max-width: 600px) {
+/*KPI Grid inside Review & Protocol */
+.arteks-erp-root .mi-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.arteks-erp-root .mi-kpi-box {
+  background: #f8fafc;
+  border: 1px solid #dbe4ef;
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.arteks-erp-root .mi-kpi-box span {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.arteks-erp-root .mi-kpi-box strong {
+  font-size: 18px;
+  font-weight: 800;
+  color: #0f294a;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
   .arteks-erp-root .mi-sticky-bar {
     top: 4px;
     padding: 8px 10px;
+    gap: 6px;
+  }
+  .arteks-erp-root .mi-command-top {
+    padding: 10px 12px;
+  }
+  .arteks-erp-root .mi-root input,
+  .arteks-erp-root .mi-root textarea {
+    font-size: 16px;
+  }
+  .arteks-erp-root .mi-state-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .arteks-erp-root .mi-chips-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .arteks-erp-root .mi-bottom-bar {
     flex-direction: column;
     align-items: stretch;
+    padding: 10px 12px;
+  }
+}
+
+@media print {
+  .arteks-erp-root .mi-sticky-bar,
+  .arteks-erp-root .mi-bottom-bar,
+  .arteks-erp-root .mi-workspace-tabs,
+  .arteks-erp-root .mi-no-print {
+    display: none !important;
   }
 }
