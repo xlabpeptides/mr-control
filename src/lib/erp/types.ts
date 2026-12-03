@@ -467,6 +467,8 @@ export interface ErpMaterial {
   minStockAlert: number;
   supplierMappings: string[];
   isRollOrPallet?: boolean;
+  /** Баркод / инвентарен номер (напр. номер на машина от началната наличност) */
+  barcode?: string;
   photoUrl?: string;
   photoStoragePath?: string;
   archived?: boolean;

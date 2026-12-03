@@ -322,6 +322,7 @@ export function NomenclatureModuleView({ targetTab }: { targetTab?: string }) {
         return (
           row.item.name.toLowerCase().includes(q) ||
           row.item.code.toLowerCase().includes(q) ||
+          (row.item.barcode ? row.item.barcode.toLowerCase().includes(q) : false) ||
           row.item.supplierMappings.some((a) => a.toLowerCase().includes(q))
         );
       }
@@ -536,13 +537,21 @@ export function NomenclatureModuleView({ targetTab }: { targetTab?: string }) {
                                 <div className="erp-item-title">
                                   {m.name} <OriginBadge origin={m.recordOrigin} />
                                 </div>
-                                <div className="erp-item-pack-sub">Код: {m.code}</div>
+                                <div className="erp-item-pack-sub">
+                                  Код: {m.code}
+                                  {m.barcode ? ` · Баркод: ${m.barcode}` : ''}
+                                </div>
                               </div>
                             </div>
                           </td>
                           <td>
                             <div>{MATERIAL_CAT_LABELS[m.category]}</div>
-                            <span className="badge blue" style={{ marginTop: 2 }}>Стока</span>
+                            <span
+                              className={`badge ${m.itemKind === 'dma' ? 'slate' : 'blue'}`}
+                              style={{ marginTop: 2 }}
+                            >
+                              {m.itemKind === 'dma' ? 'ДМА / Инвентар' : 'Стока'}
+                            </span>
                           </td>
                           <td>
                             <span className="uom-pill">{u}</span>

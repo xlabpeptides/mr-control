@@ -57,6 +57,18 @@ export function resolveAuthenticatedRole(
 }
 
 /**
+ * Собственикът на системата (единствено реалният вход с имейла на собственика и роля ОКД).
+ * Използва се за действия, разрешени само на собственика (напр. начално зареждане на наличност).
+ */
+export function isErpOwnerActor(
+  ctx: Pick<ActorContext, 'actorEmail' | 'realRole'>,
+  ownerEmail: string = ERP_OWNER_EMAIL
+): boolean {
+  const emailNorm = (ctx.actorEmail || '').trim().toLowerCase();
+  return ctx.realRole === 'okd' && emailNorm !== '' && emailNorm === ownerEmail.trim().toLowerCase();
+}
+
+/**
  * Resolves the authoritative effective role for an operation.
  * - In LIVE mode, the authenticated profile's realRole is always authoritative;
  *   any UI role simulation selector is ignored.

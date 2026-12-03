@@ -20,6 +20,8 @@ import {
   sanitizeAlarmTextBg,
 } from '@/lib/erp/codeGenerator';
 import { DEFAULT_TAX_REGIMES } from '@/lib/erp/vatAndBank';
+import { isErpOwnerActor } from '@/lib/erp/rbac';
+import { parseOpeningStockRows, type OpeningStockParseResult } from '@/lib/erp/openingStockImport';
 import { useErp } from '@/lib/erp/context';
 import { computeRoiBreakdown, computeSiteAnalytics } from '@/lib/erp/engine';
 import { evaluateSiteGeofence, requestCurrentGpsPosition } from '@/lib/erp/geofence';
@@ -2177,7 +2179,8 @@ export function AdminAnalyticsScheduleView({
   mode: 'admin' | 'analytics' | 'schedule';
   subTab: string;
 }) {
-  const { state, selectedSiteId, can, canSeePrices, effectiveRole, lockedSiteId, busy, runMutation, showToast, setDrawer, navigateByTarget } = useErp();
+  const { state, actorCtx, selectedSiteId, can, canSeePrices, effectiveRole, lockedSiteId, busy, runMutation, showToast, setDrawer, navigateByTarget } = useErp();
+  const isOwnerUser = isErpOwnerActor(actorCtx);
   const siteScopeId = lockedSiteId || (selectedSiteId === 'WH-CS' ? 'all' : selectedSiteId);
 
   const [siteWorkspaceOpen, setSiteWorkspaceOpen] = useState(false);
@@ -2250,6 +2253,11 @@ export function AdminAnalyticsScheduleView({
   const [impTarget, setImpTarget] = useState<BulkImportTarget>('materials');
   const [impResult, setImpResult] = useState<string>('');
   const [impResultTone, setImpResultTone] = useState<'green' | 'amber'>('green');
+  const [openingWhName, setOpeningWhName] = useState<string>('Централен склад Църна маца');
+  const [openingFileName, setOpeningFileName] = useState<string>('');
+  const [openingParsed, setOpeningParsed] = useState<OpeningStockParseResult | null>(null);
+  const [openingProgress, setOpeningProgress] = useState<{ done: number; total: number } | null>(null);
+  const [openingResult, setOpeningResult] = useState<string>('');
   const [schedControlDate, setSchedControlDate] = useState<string>(() =>
     new Date().toISOString().slice(0, 10)
   );
@@ -2408,6 +2416,61 @@ export function AdminAnalyticsScheduleView({
     state.sites,
     state.warehouses,
   ]);
+
+  const handleOpeningStockFile = async (file: File | undefined) => {
+    if (!file) return;
+    setOpeningResult('');
+    setOpeningProgress(null);
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const firstSheet = wb.SheetNames[0];
+      if (!firstSheet) {
+        showToast('Файлът не съдържа таблици.', 'err');
+        return;
+      }
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[firstSheet], { header: 1, defval: '' }) as unknown[][];
+      const parsed = parseOpeningStockRows(rows);
+      setOpeningFileName(file.name);
+      setOpeningParsed(parsed);
+      if (parsed.items.length === 0) {
+        showToast('Не са открити артикули с положително количество във файла.', 'warn');
+      } else {
+        showToast(
+          `Разчетени са ${parsed.items.length} артикула (${parsed.numberedCount} с баркод) от ${file.name}.`,
+          'ok'
+        );
+      }
+    } catch {
+      showToast('Неуспешно четене на Excel файла за начална наличност.', 'err');
+    }
+  };
+
+  const confirmOpeningStockImport = async () => {
+    if (!openingParsed || openingParsed.items.length === 0) {
+      showToast('Първо качете Excel справката за наличност.', 'warn');
+      return;
+    }
+    setOpeningProgress({ done: 0, total: openingParsed.items.length });
+    const res = await runMutation((eng, ctx) =>
+      eng.importOpeningStock(
+        ctx,
+        {
+          warehouseId: 'WH-CS',
+          renameWarehouseTo: openingWhName.trim() || 'Централен склад Църна маца',
+          items: openingParsed.items,
+          sourceFileName: openingFileName,
+        },
+        (done, total) => setOpeningProgress({ done, total })
+      )
+    );
+    setOpeningProgress(null);
+    if (res) {
+      const msg = `${res.warehouseName}: заредени ${res.stockedItems} артикула (${res.createdMaterials} нови, ${res.matchedMaterials} съществуващи), нулирани ${res.zeroedBalances} стари позиции, общо к-во ${res.totalQty.toLocaleString('bg-BG')}.`;
+      setOpeningResult(msg);
+      showToast('Началната наличност в Централния склад е заредена успешно.', 'ok');
+    }
+  };
 
   const confirmBulkImport = async () => {
     if (bulkMppStages) {
@@ -6135,6 +6198,122 @@ export function AdminAnalyticsScheduleView({
 
       {showImport && (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {isOwnerUser && (
+          <div className="panel">
+            <div className="panel-head" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <span className="panel-title">Начално зареждане на Централен склад (Църна маца)</span>
+                <div style={{ fontSize: 12, color: 'var(--erp-muted)', marginTop: 2 }}>
+                  Само за собственика: преименува склада, занулява тестовите наличности в него, добавя номенклатурата и изнася предните номера като баркод
+                </div>
+              </div>
+              <span className="badge blue">Склад: WH-CS</span>
+            </div>
+            <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <label style={{ fontSize: 12.5, fontWeight: 700, color: '#0f294a' }}>
+                  Име на централния склад:
+                </label>
+                <input
+                  type="text"
+                  className="input"
+                  style={{ minWidth: 260 }}
+                  value={openingWhName}
+                  onChange={(e) => setOpeningWhName(e.target.value)}
+                  placeholder="Централен склад Църна маца"
+                />
+              </div>
+
+              <ErpUniversalUploadDropzone
+                compact
+                accept={ACCEPT_ALL_BUSINESS_DOCS}
+                onFileSelected={(f) => void handleOpeningStockFile(f)}
+                buttonLabel="Качи Excel справка за наличност (.xlsx / .xls)"
+                subLabel="Машините с номер отпред стават ДМА / Инвентар с номера след името и като баркод; радиаторите с № запазват баркод №..."
+              />
+
+              {openingParsed && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: '#f8fafc',
+                    border: '1px solid #cbd5e1',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {openingFileName && <span className="badge slate">{openingFileName}</span>}
+                    <span className="badge green">Артикули: {openingParsed.items.length}</span>
+                    <span className="badge blue">С баркод: {openingParsed.numberedCount}</span>
+                    <span className="badge slate">Машини (ДМА): {openingParsed.dmaCount}</span>
+                    <span className="badge green">
+                      Общо к-во: {openingParsed.totalQty.toLocaleString('bg-BG')}
+                    </span>
+                    {openingParsed.skipped.length > 0 && (
+                      <span className="badge amber">Пропуснати: {openingParsed.skipped.length}</span>
+                    )}
+                  </div>
+
+                  <div style={{ maxHeight: 190, overflowY: 'auto', background: '#fff', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                    <table className="erp-table" style={{ fontSize: 11.5 }}>
+                      <thead>
+                        <tr>
+                          <th>Наименование в ЕРП</th>
+                          <th>Вид</th>
+                          <th>Баркод</th>
+                          <th>Мярка</th>
+                          <th>К-во</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {openingParsed.items
+                          .filter((it) => it.barcode)
+                          .slice(0, 8)
+                          .concat(openingParsed.items.filter((it) => !it.barcode).slice(0, 5))
+                          .map((it) => (
+                            <tr key={`op-prev-${it.rowNo}`}>
+                              <td>{it.name}</td>
+                              <td>{it.itemKind === 'dma' ? 'ДМА / Инвентар' : 'Стока'}</td>
+                              <td style={{ fontFamily: 'monospace', fontWeight: 700 }}>{it.barcode || '-'}</td>
+                              <td>{it.unit}</td>
+                              <td>{it.qty}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: 12, color: '#475569' }}>
+                      {openingProgress
+                        ? `Запис в базата: ${openingProgress.done} / ${openingProgress.total}...`
+                        : openingResult
+                          ? <span className="badge green">{openingResult}</span>
+                          : 'Предишните тестови наличности само в този склад ще бъдат занулени.'}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || openingParsed.items.length === 0}
+                      onClick={() => void confirmOpeningStockImport()}
+                    >
+                      Зареди {openingParsed.items.length} артикула в {openingWhName.trim() || 'Църна маца'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!openingParsed && openingResult && (
+                <div>
+                  <span className="badge green">{openingResult}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* 3-Step Corporate Bulk Import & Templates Wizard */}
         {showImport && (() => {

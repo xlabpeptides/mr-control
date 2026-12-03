@@ -36,8 +36,10 @@ import {
   assertAuthorized,
   getLockedSiteIdForRole,
   isEmploymentAccessActive,
+  isErpOwnerActor,
   resolveEffectiveRole,
 } from './rbac';
+import { guessOpeningStockCategory, type OpeningStockItem } from './openingStockImport';
 import type { ErpCollectionName, ErpRepository, ErpTx } from './repository';
 import { buildDemoSeedState } from './seed';
 import {
@@ -9169,6 +9171,253 @@ export class ErpEngine {
         afterSummary: `archived=${input.archived}`,
       });
     });
+  }
+
+  /**
+   * Начално зареждане на наличност в Централния склад от справка на външна складова програма.
+   * Разрешено ЕДИНСТВЕНО на собственика. Стъпки:
+   * 1) преименува склада (по избор);
+   * 2) нулира всички наличности в склада, които ги няма във файла (с движение „корекция“);
+   * 3) за всеки ред намира артикул по баркод или точно име, иначе създава нов в номенклатурата;
+   * 4) задава наличността точно равна на количеството от файла (повторното пускане не дублира).
+   * Записът е на части (до 120 артикула на транзакция), за да се спазят лимитите на базата.
+   */
+  async importOpeningStock(
+    ctx: ActorContext,
+    input: {
+      warehouseId?: string;
+      renameWarehouseTo?: string;
+      items: OpeningStockItem[];
+      sourceFileName?: string;
+    },
+    onProgress?: (done: number, total: number) => void
+  ): Promise<{
+    warehouseId: string;
+    warehouseName: string;
+    createdMaterials: number;
+    matchedMaterials: number;
+    zeroedBalances: number;
+    stockedItems: number;
+    totalQty: number;
+  }> {
+    if (!isErpOwnerActor(ctx)) {
+      throw new PermissionError('Началното зареждане на наличност е разрешено само на собственика на системата.');
+    }
+    const effective = resolveEffectiveRole(ctx);
+    const items = (input.items || []).filter((it) => it && it.name?.trim() && Number(it.qty) > 0);
+    if (!items.length) {
+      throw new ValidationError('Файлът не съдържа артикули с положително количество.');
+    }
+
+    const [materials, warehouses, inventory, users] = await Promise.all([
+      this.repo.listAll<ErpMaterial>('erp_materials'),
+      this.repo.listAll<ErpWarehouse>('erp_warehouses'),
+      this.repo.listAll<ErpInventoryBalance>('erp_inventory'),
+      this.repo.listAll<ErpUser>('erp_users'),
+    ]);
+
+    const warehouse =
+      warehouses.find((w) => w.id === (input.warehouseId || 'WH-CS')) ||
+      warehouses.find((w) => w.type === 'central' && !w.archived);
+    if (!warehouse) {
+      throw new NotFoundError('Централният склад не е намерен.');
+    }
+    const nextWarehouseName = input.renameWarehouseTo?.trim() || warehouse.name;
+    const ts = nowIso();
+    const sourceLabel = input.sourceFileName?.trim() || 'справка за наличност';
+    const refDoc = `НАЧ-НАЛ-${ts.slice(0, 10)}`;
+
+    const activeBuyer = users.find((u) => u.role === 'buyer' && u.active !== false && !u.archived);
+    const buyerLabel = activeBuyer ? `${activeBuyer.name} (${activeBuyer.department})` : 'Баер в ПТО';
+
+    // Съпоставяне с номенклатурата: по баркод, после по точно име (без значение от главни букви)
+    const byBarcode = new Map<string, ErpMaterial>();
+    const byName = new Map<string, ErpMaterial>();
+    for (const m of materials) {
+      if (m.archived) continue;
+      if (m.barcode?.trim()) byBarcode.set(m.barcode.trim(), m);
+      byName.set(m.name.trim().toLowerCase(), m);
+    }
+    const knownCodes: Array<Pick<ErpMaterial, 'code'>> = materials.map((m) => ({ code: m.code }));
+
+    const plan: Array<{ item: OpeningStockItem; material: ErpMaterial; isNew: boolean }> = [];
+    let createdMaterials = 0;
+    let matchedMaterials = 0;
+    for (const item of items) {
+      const barcode = item.barcode?.trim() || undefined;
+      const existing =
+        (barcode ? byBarcode.get(barcode) : undefined) || byName.get(item.name.trim().toLowerCase());
+      if (existing) {
+        matchedMaterials += 1;
+        const updated: ErpMaterial = {
+          ...existing,
+          barcode: barcode || existing.barcode,
+          recordOrigin: 'live',
+        };
+        plan.push({ item, material: updated, isNew: false });
+        continue;
+      }
+      const category = guessOpeningStockCategory(item);
+      const code = nextMaterialCode(knownCodes, category, undefined, item.name);
+      knownCodes.push({ code });
+      const mat: ErpMaterial = {
+        id: uid('MAT'),
+        code,
+        name: item.name.trim(),
+        itemKind: item.itemKind,
+        category,
+        productGroup: item.itemKind === 'dma' ? 'Машини и инструменти' : undefined,
+        unit: item.unit || 'бр',
+        unitPriceEur: 0,
+        buyerUserId: activeBuyer?.id,
+        buyerRoleOwner: buyerLabel,
+        approvedBrands: [],
+        minStockAlert: 0,
+        supplierMappings: [],
+        barcode,
+        recordOrigin: 'live',
+      };
+      byName.set(mat.name.toLowerCase(), mat);
+      if (barcode) byBarcode.set(barcode, mat);
+      createdMaterials += 1;
+      plan.push({ item, material: mat, isNew: true });
+    }
+
+    const importedMaterialIds = new Set(plan.map((p) => p.material.id));
+    const balancesToZero = inventory.filter(
+      (b) => b.warehouseId === warehouse.id && !importedMaterialIds.has(b.materialId) && (b.qty || 0) !== 0
+    );
+
+    // 1) Преименуване на склада и нулиране на старите (тестови) наличности
+    let zeroedBalances = 0;
+    const ZERO_CHUNK = 150;
+    for (let i = 0; i < Math.max(1, balancesToZero.length); i += ZERO_CHUNK) {
+      const chunk = balancesToZero.slice(i, i + ZERO_CHUNK);
+      await this.runOriginTx(ctx, async (tx) => {
+        if (i === 0) {
+          if (nextWarehouseName !== warehouse.name) {
+            tx.set('erp_warehouses', warehouse.id, { ...warehouse, name: nextWarehouseName });
+          }
+          this.pushAudit(tx, ctx, effective, {
+            action: 'OPENING_STOCK_START',
+            module: 2,
+            entityType: 'warehouse',
+            entityId: warehouse.id,
+            entityLabel: `${warehouse.code} · ${nextWarehouseName}`,
+            beforeSummary: `име=${warehouse.name}, наличности за нулиране=${balancesToZero.length}`,
+            afterSummary: `име=${nextWarehouseName}, артикули във файла=${plan.length}, файл=${sourceLabel}`,
+          });
+        }
+        for (const bal of chunk) {
+          const delta = round2(-(bal.qty || 0));
+          tx.set('erp_inventory', bal.id, {
+            ...bal,
+            qty: 0,
+            reservedQty: 0,
+            totalValueEur: 0,
+            lastMovementAt: ts,
+          });
+          const mov: ErpStockMovement = {
+            id: uid('MOV'),
+            type: 'inventory_adjustment',
+            materialId: bal.materialId,
+            warehouseId: warehouse.id,
+            qtyDelta: delta,
+            balanceAfter: 0,
+            unit: bal.unit,
+            unitCostEur: bal.avgUnitCostEur || 0,
+            totalCostEur: round2(delta * (bal.avgUnitCostEur || 0)),
+            referenceDoc: refDoc,
+            reason: 'Нулиране на тестова наличност преди начално зареждане',
+            actorName: ctx.actorName,
+            actorRole: effective,
+            clientCapturedAt: ts,
+            createdAt: ts,
+          };
+          tx.set('erp_stock_movements', mov.id, mov);
+          zeroedBalances += 1;
+        }
+      });
+    }
+
+    // 2) Номенклатура и наличности от файла
+    const balanceById = new Map(inventory.map((b) => [b.id, b]));
+    const ITEM_CHUNK = 120;
+    let stockedItems = 0;
+    let totalQty = 0;
+    for (let i = 0; i < plan.length; i += ITEM_CHUNK) {
+      const chunk = plan.slice(i, i + ITEM_CHUNK);
+      await this.runOriginTx(ctx, async (tx) => {
+        for (const { item, material, isNew } of chunk) {
+          tx.set('erp_materials', material.id, material);
+          const invKey = `${warehouse.id}__${material.id}`;
+          const prev = balanceById.get(invKey);
+          const prevQty = prev?.qty || 0;
+          const targetQty = round2(Number(item.qty));
+          const avgCost = prev?.avgUnitCostEur ?? material.unitPriceEur ?? 0;
+          const nextInv: ErpInventoryBalance = {
+            id: invKey,
+            warehouseId: warehouse.id,
+            materialId: material.id,
+            qty: targetQty,
+            reservedQty: prev?.reservedQty && prev.reservedQty <= targetQty ? prev.reservedQty : 0,
+            unit: material.unit,
+            lastMovementAt: ts,
+            avgUnitCostEur: avgCost,
+            totalValueEur: round2(targetQty * avgCost),
+            recordOrigin: 'live',
+          };
+          tx.set('erp_inventory', invKey, nextInv);
+          const delta = round2(targetQty - prevQty);
+          if (delta !== 0) {
+            const mov: ErpStockMovement = {
+              id: uid('MOV'),
+              type: 'inventory_adjustment',
+              materialId: material.id,
+              warehouseId: warehouse.id,
+              qtyDelta: delta,
+              balanceAfter: targetQty,
+              unit: material.unit,
+              unitCostEur: avgCost,
+              totalCostEur: round2(delta * avgCost),
+              referenceDoc: refDoc,
+              reason: `Начална наличност от ${sourceLabel}${isNew ? ' (нов артикул)' : ''}`,
+              actorName: ctx.actorName,
+              actorRole: effective,
+              clientCapturedAt: ts,
+              createdAt: ts,
+            };
+            tx.set('erp_stock_movements', mov.id, { ...mov, recordOrigin: 'live' });
+          }
+          stockedItems += 1;
+          totalQty += targetQty;
+        }
+      });
+      onProgress?.(Math.min(i + ITEM_CHUNK, plan.length), plan.length);
+    }
+
+    await this.runOriginTx(ctx, async (tx) => {
+      this.pushAudit(tx, ctx, effective, {
+        action: 'OPENING_STOCK_IMPORT',
+        module: 2,
+        entityType: 'warehouse',
+        entityId: warehouse.id,
+        entityLabel: `${warehouse.code} · ${nextWarehouseName}`,
+        beforeSummary: `нулирани наличности=${zeroedBalances}`,
+        afterSummary: `артикули=${stockedItems}, нови=${createdMaterials}, съществуващи=${matchedMaterials}, общо к-во=${round2(totalQty)}`,
+        reason: `Начална наличност от ${sourceLabel}`,
+      });
+    });
+
+    return {
+      warehouseId: warehouse.id,
+      warehouseName: nextWarehouseName,
+      createdMaterials,
+      matchedMaterials,
+      zeroedBalances,
+      stockedItems,
+      totalQty: round2(totalQty),
+    };
   }
 
   async addDrawingRevision(
