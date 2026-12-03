@@ -1581,7 +1581,10 @@ export interface ErpInspectionItem {
   unit?: string;
   expectedQty?: number;
   countedQty?: number;
-  machineCondition?: 'ok' | 'damaged' | 'missing';
+  machineCondition?: 'ok' | 'damaged' | 'in_repair' | 'missing';
+  serviceLocation?: string;
+  repairVerificationStatus?: 'unverified' | 'verified' | 'disputed';
+  repairVerificationNote?: string;
   round1Qty?: number;
   round2Qty?: number;
   recountRound?: number;

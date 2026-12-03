@@ -9129,7 +9129,9 @@ export class ErpEngine {
         const isChecked = counted !== undefined && counted !== null && Number.isFinite(Number(counted));
         const matchesQty = isChecked && Number(counted) === expected;
         const cond = it.machineCondition;
-        const passed = Boolean(isChecked && matchesQty && cond !== 'damaged' && cond !== 'missing');
+        const passed = Boolean(
+          isChecked && matchesQty && cond !== 'damaged' && cond !== 'in_repair' && cond !== 'missing'
+        );
         return {
           ...it,
           passed,
@@ -9173,6 +9175,7 @@ export class ErpEngine {
           it.countedQty === undefined ||
           Number(it.countedQty) !== Number(it.expectedQty ?? 1) ||
           it.machineCondition === 'damaged' ||
+          it.machineCondition === 'in_repair' ||
           it.machineCondition === 'missing'
       );
       if (discrepancies.length === 0) {
@@ -9225,7 +9228,12 @@ export class ErpEngine {
         const expected = Number(it.expectedQty ?? 1);
         const isChecked = it.countedQty !== undefined && Number.isFinite(Number(it.countedQty));
         const matches = isChecked && Number(it.countedQty) === expected;
-        const ok = Boolean(matches && it.machineCondition !== 'damaged' && it.machineCondition !== 'missing');
+        const ok = Boolean(
+          matches &&
+            it.machineCondition !== 'damaged' &&
+            it.machineCondition !== 'in_repair' &&
+            it.machineCondition !== 'missing'
+        );
         return {
           ...it,
           passed: ok,

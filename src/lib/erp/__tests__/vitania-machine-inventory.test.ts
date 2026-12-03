@@ -85,17 +85,28 @@ test('Витания (95 машини): импорт само за Витани�
   assert.equal(started.status, 'draft');
   assert.equal(started.items.length, 95);
 
-  // Отбелязваме 94 като налични и 1 като липсваща (1635 А)
-  const round1Items = started.items.map((it) =>
-    it.inventoryCode === '1635 А'
-      ? { ...it, countedQty: 0, machineCondition: 'missing' as const, note: 'Не е в контейнера' }
-      : { ...it, countedQty: it.expectedQty ?? 1, machineCondition: 'ok' as const }
-  );
+  // Отбелязваме 93 като налични, 1 като липсваща (1635 А) и 1 като изпратена на ремонт (1164)
+  const round1Items = started.items.map((it) => {
+    if (it.inventoryCode === '1635 А') {
+      return { ...it, countedQty: 0, machineCondition: 'missing' as const, note: 'Не е в контейнера' };
+    }
+    if (it.inventoryCode === '1164') {
+      return {
+        ...it,
+        countedQty: 0,
+        machineCondition: 'in_repair' as const,
+        serviceLocation: 'Сервиз Бош София',
+        repairVerificationStatus: 'verified' as const,
+        repairVerificationNote: 'Обаждане в сервиза, потвърдена по протокол 412',
+      };
+    }
+    return { ...it, countedQty: it.expectedQty ?? 1, machineCondition: 'ok' as const };
+  });
   const saved1 = await engine.saveMachineInventoryProgress(ownerCtx(), {
     inspectionId: started.id,
     items: round1Items,
   });
-  assert.equal(saved1.findingsCount, 1);
+  assert.equal(saved1.findingsCount, 2);
 
   // 4) Режим „Доброяване“ (Кръг 2)
   const recount = await engine.startMachineInventoryRecount(ownerCtx(), {
@@ -125,13 +136,16 @@ test('Витания (95 машини): импорт само за Витани�
     items: round2Items,
   });
 
-  // 5) Финализиране
+  // 5) Финализиране (1164 остава отчетена като "На ремонт" със запазено обяснение)
   const finalized = await engine.finalizeMachineInventory(ownerCtx(), {
     inspectionId: recount.id,
   });
   assert.equal(finalized.status, 'completed');
-  assert.equal(finalized.scorePct, 100);
-  assert.equal(finalized.findingsCount, 0);
+  assert.equal(finalized.findingsCount, 1);
+  const repaired1164 = finalized.items.find((x) => x.inventoryCode === '1164');
+  assert.equal(repaired1164?.machineCondition, 'in_repair');
+  assert.equal(repaired1164?.repairVerificationStatus, 'verified');
+  assert.ok(repaired1164?.repairVerificationNote?.includes('протокол 412'));
 
   // Заключена ревизия не позволява промяна
   await assert.rejects(

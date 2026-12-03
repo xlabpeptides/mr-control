@@ -31,8 +31,20 @@ function isItemDiscrepancy(it: ErpInspectionItem): boolean {
   return (
     Number(it.countedQty) !== expected ||
     it.machineCondition === 'damaged' ||
+    it.machineCondition === 'in_repair' ||
     it.machineCondition === 'missing'
   );
+}
+
+function conditionLabelBg(it: ErpInspectionItem): string {
+  if (it.machineCondition === 'damaged') return 'Повредена';
+  if (it.machineCondition === 'in_repair') {
+    if (it.repairVerificationStatus === 'verified') return 'На ремонт (потвърдено)';
+    if (it.repairVerificationStatus === 'disputed') return 'На ремонт (съмнение)';
+    return 'На ремонт (непроверено)';
+  }
+  if (it.machineCondition === 'missing') return 'Липсва';
+  return it.countedQty !== undefined ? 'Изправна' : 'Непроверена';
 }
 
 export function ErpMachineInventoryView() {
@@ -340,6 +352,8 @@ export function ErpMachineInventoryView() {
     const discrepancyItems = draftItems.filter(isItemDiscrepancy);
     const uncheckedItems = draftItems.filter((it) => !isItemChecked(it));
     const damagedItems = draftItems.filter((it) => it.machineCondition === 'damaged');
+    const inRepairItems = draftItems.filter((it) => it.machineCondition === 'in_repair');
+    const missingItems = draftItems.filter((it) => it.machineCondition === 'missing');
     const recountTargets = draftItems.filter((it) => !isItemChecked(it) || isItemDiscrepancy(it));
     return {
       total,
@@ -349,6 +363,8 @@ export function ErpMachineInventoryView() {
       discrepancyCount: discrepancyItems.length,
       uncheckedCount: uncheckedItems.length,
       damagedCount: damagedItems.length,
+      inRepairCount: inRepairItems.length,
+      missingCount: missingItems.length,
       recountTargets,
       discrepancyItems,
       progressPct: total > 0 ? Math.round((checkedItems.length / total) * 100) : 0,
@@ -427,14 +443,17 @@ export function ErpMachineInventoryView() {
       Фактическа: it.countedQty ?? '',
       Разлика:
         it.countedQty !== undefined ? Number(it.countedQty) - Number(it.expectedQty ?? 1) : '',
-      Състояние:
-        it.machineCondition === 'damaged'
-          ? 'Повредена / За ремонт'
-          : it.machineCondition === 'missing'
-            ? 'Липсва'
-            : it.countedQty !== undefined
-              ? 'Изправна'
-              : 'Непроверена',
+      Състояние: conditionLabelBg(it),
+      Сервиз_Локация: it.serviceLocation || '',
+      Проверка_ремонт:
+        it.machineCondition === 'in_repair'
+          ? it.repairVerificationStatus === 'verified'
+            ? 'Потвърдено в сервиз'
+            : it.repairVerificationStatus === 'disputed'
+              ? 'Съмнение / Непотвърдено'
+              : 'Непроверено'
+          : '',
+      Обяснение_проверка: it.repairVerificationNote || '',
       Бележка: it.note || '',
       Снимки: (it.photos || []).length,
     }));
@@ -886,7 +905,7 @@ export function ErpMachineInventoryView() {
                     </div>
                   </div>
 
-                  {/* Състояние */}
+                  {/* Състояние: 4 ясни опции */}
                   <div className="mi-cond-row">
                     <button
                       type="button"
@@ -914,7 +933,22 @@ export function ErpMachineInventoryView() {
                         })
                       }
                     >
-                      Повредена / Ремонт
+                      Повредена
+                    </button>
+                    <button
+                      type="button"
+                      className={`mi-cond-btn ${
+                        it.machineCondition === 'in_repair' ? 'active-repair' : ''
+                      }`}
+                      onClick={() =>
+                        patchItem(itemKey, {
+                          machineCondition: 'in_repair',
+                          countedQty: it.countedQty === undefined ? 0 : it.countedQty,
+                          repairVerificationStatus: it.repairVerificationStatus || 'unverified',
+                        })
+                      }
+                    >
+                      На ремонт
                     </button>
                     <button
                       type="button"
@@ -932,13 +966,82 @@ export function ErpMachineInventoryView() {
                     </button>
                   </div>
 
-                  {noteOpen && (
+                  {it.machineCondition === 'in_repair' && (
+                    <div className="mi-repair-box">
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#1e40af' }}>
+                        Машината е заявена като изпратена на ремонт
+                      </div>
+                      <input
+                        type="text"
+                        className="input"
+                        style={{ minHeight: 40, background: '#ffffff' }}
+                        value={it.serviceLocation || ''}
+                        placeholder="Къде е изпратена (сервиз, ЦС Църна маца, отговорник)..."
+                        onChange={(e) => patchItem(itemKey, { serviceLocation: e.target.value })}
+                      />
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                        <button
+                          type="button"
+                          className={`mi-cond-btn ${
+                            (it.repairVerificationStatus || 'unverified') === 'unverified'
+                              ? 'active-damaged'
+                              : ''
+                          }`}
+                          onClick={() =>
+                            patchItem(itemKey, { repairVerificationStatus: 'unverified' })
+                          }
+                        >
+                          Непроверено
+                        </button>
+                        <button
+                          type="button"
+                          className={`mi-cond-btn ${
+                            it.repairVerificationStatus === 'verified' ? 'active-ok' : ''
+                          }`}
+                          onClick={() =>
+                            patchItem(itemKey, { repairVerificationStatus: 'verified' })
+                          }
+                        >
+                          ✓ Потвърдено
+                        </button>
+                        <button
+                          type="button"
+                          className={`mi-cond-btn ${
+                            it.repairVerificationStatus === 'disputed' ? 'active-missing' : ''
+                          }`}
+                          onClick={() =>
+                            patchItem(itemKey, { repairVerificationStatus: 'disputed' })
+                          }
+                        >
+                          ! Съмнение
+                        </button>
+                      </div>
+                      <textarea
+                        rows={2}
+                        className="input"
+                        style={{ minHeight: 56, padding: '8px 10px', background: '#ffffff', resize: 'vertical' }}
+                        value={it.repairVerificationNote || ''}
+                        placeholder="Как проверихте дали наистина е на ремонт (обаждане в сервиз, приемо-предавателен протокол, номер)..."
+                        onChange={(e) =>
+                          patchItem(itemKey, { repairVerificationNote: e.target.value })
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {(noteOpen || it.machineCondition === 'damaged' || it.machineCondition === 'missing') && (
                     <input
                       type="text"
                       className="input"
                       style={{ minHeight: 40 }}
                       value={it.note || ''}
-                      placeholder="Локация или кратък коментар..."
+                      placeholder={
+                        it.machineCondition === 'damaged'
+                          ? 'Каква е повредата и къде на обекта се намира...'
+                          : it.machineCondition === 'missing'
+                            ? 'Кой я ползва последно или какво казаха на обекта...'
+                            : 'Локация или кратък коментар...'
+                      }
                       onChange={(e) => patchItem(itemKey, { note: e.target.value })}
                     />
                   )}
@@ -1034,12 +1137,20 @@ export function ErpMachineInventoryView() {
                 <div style={{ fontSize: 11, color: '#64748b' }}>Повредени</div>
                 <div style={{ fontSize: 18, fontWeight: 800, color: '#d97706' }}>{stats.damagedCount}</div>
               </div>
+              <div className="card" style={{ padding: 10 }}>
+                <div style={{ fontSize: 11, color: '#64748b' }}>На ремонт</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#2563eb' }}>{stats.inRepairCount}</div>
+              </div>
+              <div className="card" style={{ padding: 10 }}>
+                <div style={{ fontSize: 11, color: '#64748b' }}>Липсващи</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#dc2626' }}>{stats.missingCount}</div>
+              </div>
             </div>
 
             {stats.recountTargets.length > 0 ? (
               <div>
                 <div style={{ fontSize: 13, fontWeight: 700, color: '#991b1b', marginBottom: 8 }}>
-                  Позиции с разминаване или непреброени ({stats.recountTargets.length})
+                  Позиции с разминаване, повреда, ремонт или непреброени ({stats.recountTargets.length})
                 </div>
                 <div className="mi-cards-list">
                   {stats.recountTargets.map((it, idx) => (
@@ -1056,11 +1167,27 @@ export function ErpMachineInventoryView() {
                                 {it.countedQty !== undefined ? it.countedQty : 'непроверена'}
                               </strong>
                             </span>
+                            <span className="badge slate">{conditionLabelBg(it)}</span>
                             {it.round1Qty !== undefined && <span>Кръг 1: {it.round1Qty}</span>}
                             {(it.photos || []).length > 0 && (
                               <span className="badge blue">{(it.photos || []).length} снимки</span>
                             )}
                           </div>
+                          {it.serviceLocation && (
+                            <div style={{ fontSize: 12, color: '#1e40af', marginTop: 4 }}>
+                              Къде е изпратена: <strong>{it.serviceLocation}</strong>
+                            </div>
+                          )}
+                          {it.repairVerificationNote && (
+                            <div style={{ fontSize: 12, color: '#334155', marginTop: 2 }}>
+                              Проверка: {it.repairVerificationNote}
+                            </div>
+                          )}
+                          {it.note && (
+                            <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
+                              Бележка: {it.note}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>

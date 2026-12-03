@@ -5095,19 +5095,19 @@
 
 .arteks-erp-root .mi-cond-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
 }
 
 .arteks-erp-root .mi-cond-btn {
-  min-height: 40px;
+  min-height: 44px;
   border-radius: 8px;
   border: 1px solid #cbd5e1;
   background: #f8fafc;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #334155;
-  padding: 4px 6px;
+  padding: 6px 8px;
   cursor: pointer;
   text-align: center;
 }
@@ -5121,10 +5121,25 @@
   border-color: #d97706;
   color: #92400e;
 }
+.arteks-erp-root .mi-cond-btn.active-repair {
+  background: #dbeafe;
+  border-color: #2563eb;
+  color: #1e40af;
+}
 .arteks-erp-root .mi-cond-btn.active-missing {
   background: #fee2e2;
   border-color: #dc2626;
   color: #991b1b;
+}
+
+.arteks-erp-root .mi-repair-box {
+  background: #eff6ff;
+  border: 1px solid #93c5fd;
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .arteks-erp-root .mi-card-footer {
