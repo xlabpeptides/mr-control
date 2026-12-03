@@ -1,16 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { ErpEngine, evaluateThreeWayMatchSummary } from '../engine';
 import { InMemoryErpRepository } from '../repository';
 import { buildDemoSeedState } from '../seed';
-import type { ActorContext } from '../types';
+import { type ActorContext, ValidationError } from '../types';
 import { aiAnalyzeInvoiceOrReceipt, type GeminiAiConfig } from '../geminiClient';
 import {
   buildSupplierCreateInputFromDraft,
+  confirmAiUnknownSupplierCreation,
   formatDateBg,
   parseDateBgToIso,
   reconcileParsedInvoiceWithState,
+  validateSupplierDraftForConfirmation,
 } from '../invoiceAiMapper';
+import { parseUniversalDocumentBytes } from '../universalDocReader';
 import { computeInvoiceVatBreakdown } from '../vatAndBank';
 
 function makeOkdCtx(overrides?: Partial<ActorContext>): ActorContext {
@@ -327,4 +332,298 @@ test('AI Фактура ТОПЛИВО АД (ЕИК 831924394, 22 реда): и�
   assert.equal(savedInvoice.lineItems?.length, 22);
   assert.equal(savedInvoice.lineItems?.[21].materialName, 'Транспортна услуга със специализиран автотранспорт и кран');
   assert.equal(savedInvoice.lineItems?.[21].unit, 'курс');
+});
+
+test('AI Диалог за нов доставчик („ТОПЛИВО“ АД, ЕИК 831924394): пълни реквизити без смесване с получателя Артекс, 0 записа преди потвърждение, валидация на ЕИК/дубликати, код SUP-XXXX и aiAssisted в erp_audit', async () => {
+  const seed = buildDemoSeedState(1);
+  const repo = new InMemoryErpRepository(seed);
+  const engine = new ErpEngine(repo);
+
+  const snapBefore = await repo.getSnapshot();
+  const suppliersCountBefore = snapBefore.suppliers.length;
+  const auditCountBefore = snapBefore.auditLogs.length;
+
+  // 1) Локален fallback парсер: двуколонна/последователна фактура, в която ПОЛУЧАТЕЛ „АРТЕКС ИНЖЕНЕРИНГ“ АД е ПЪРВИ,
+  // а ДОСТАВЧИК „ТОПЛИВО“ АД е ВТОРИ — проверяваме, че се извличат 100% реквизитите на ДОСТАВЧИКА!
+  const sampleInvoiceTextWithBuyerFirst = [
+    'ФАКТУРА № 0004829154 / Дата: 26.11.2026',
+    'ПОЛУЧАТЕЛ: „АРТЕКС ИНЖЕНЕРИНГ“ АД',
+    'ЕИК: 121011576',
+    'ИД № по ЗДДС: BG121011576',
+    'Адрес по регистрация: гр. София 1700, бул. „Св. Климент Охридски“ № 46',
+    'МОЛ: арх. Пламен Мирянов',
+    'IBAN: BG18UNCR70001522110099',
+    '',
+    'ДОСТАВЧИК: „ТОПЛИВО“ АД',
+    'ЕИК: 831924394',
+    'ИД № по ЗДДС: BG831924394',
+    'Адрес по регистрация: гр. София, ул. Солунска № 2',
+    'МОЛ: инж. Стоян Стоянов',
+    'Тел.: +359 2 933 36 00',
+    'Имейл: sales@toplivo.bg',
+    'Банка: УниКредит Булбанк АД',
+    'IBAN: BG18UNCR70001512345678',
+    'BIC: UNCRBGSF',
+    '',
+    'Код;Наименование;Мярка;Количество;Ед. цена;Стойност',
+    'TPL-10012;Керамични блокове Porotherm 25 N+F Light;бр.;2400;1.85;4440.00',
+  ].join('\n');
+
+  const localParsed = parseUniversalDocumentBytes({
+    bytes: new TextEncoder().encode(sampleInvoiceTextWithBuyerFirst),
+    fileName: 'Faktura_0004829154_Toplivo.txt',
+    catalogContext: {
+      materials: snapBefore.materials,
+      suppliers: snapBefore.suppliers,
+      sites: snapBefore.sites,
+      warehouses: snapBefore.warehouses,
+      companyProfile: snapBefore.settings.companyProfile,
+    },
+  });
+
+  assert.equal(localParsed.extractedMeta.docNumber, '0004829154');
+  assert.equal(localParsed.extractedMeta.supplierName, '„ТОПЛИВО“ АД');
+  assert.equal(localParsed.extractedMeta.supplierEik, '831924394', 'Локалният парсер НЕ бива да взима ЕИК 121011576 на получателя Артекс');
+  assert.equal(localParsed.extractedMeta.supplierVatNumber, 'BG831924394');
+  assert.equal(localParsed.extractedMeta.supplierAddress, 'гр. София, ул. Солунска № 2');
+  assert.equal(localParsed.extractedMeta.supplierMol, 'инж. Стоян Стоянов');
+  assert.equal(localParsed.extractedMeta.supplierPhone, '+359 2 933 36 00');
+  assert.equal(localParsed.extractedMeta.supplierEmail, 'sales@toplivo.bg');
+  assert.equal(localParsed.extractedMeta.supplierBankName, 'УниКредит Булбанк АД');
+  assert.equal(localParsed.extractedMeta.supplierIban, 'BG18UNCR70001512345678');
+  assert.equal(localParsed.extractedMeta.supplierBic, 'UNCRBGSF');
+  assert.equal(localParsed.extractedMeta.matchedSupplierId, undefined);
+
+  // 2) AI парсер: извлича пълните реквизити на ДОСТАВЧИКА (дори ако в surov JSON бъде подаден получателят Артекс при наличен textHint, или при директен отговор за ТОПЛИВО)
+  const geminiCfg: GeminiAiConfig = {
+    apiKey: 'AIzaSyMOCK_TOPLIVO_DIALOG_KEY',
+    model: 'gemini-2.5-flash',
+    enabled: true,
+  };
+
+  const aiParsed = await aiAnalyzeInvoiceOrReceipt({
+    config: geminiCfg,
+    fileBase64: Buffer.from('mock-toplivo-invoice').toString('base64'),
+    mimeType: 'application/pdf',
+    fileName: 'Faktura_0004829154_Toplivo.pdf',
+    textHint: sampleInvoiceTextWithBuyerFirst,
+    materials: snapBefore.materials,
+    suppliers: snapBefore.suppliers,
+    companyProfile: snapBefore.settings.companyProfile,
+    fetchImpl: makeMockGeminiFetch({
+      supplierName: '„ТОПЛИВО“ АД',
+      supplierEik: 'BG 831 924 394',
+      supplierVatNumber: 'BG 831924394',
+      supplierAddress: 'гр. София, ул. Солунска № 2',
+      supplierMol: 'инж. Стоян Стоянов',
+      supplierPhone: '+359 2 933 36 00',
+      supplierEmail: 'sales@toplivo.bg',
+      supplierBankName: 'УниКредит Булбанк АД',
+      supplierIban: 'BG18 UNCR 7000 1512 3456 78',
+      supplierBic: 'UNCRBGSF',
+      documentNumber: '0004829154',
+      documentDate: '26.11.2026',
+      currency: 'EUR',
+      confidencePct: 97,
+      items: TOPLIVO_22_ITEMS.slice(0, 2),
+    }),
+  });
+
+  const rec = reconcileParsedInvoiceWithState(
+    aiParsed,
+    {
+      supplierId: snapBefore.suppliers[0].id,
+      orderId: '',
+      siteId: snapBefore.sites[0].id,
+      warehouseId: snapBefore.warehouses[0].id,
+      lockedSiteId: null,
+    },
+    {
+      ...snapBefore,
+      companyProfile: snapBefore.settings.companyProfile,
+    }
+  );
+
+  // Всички полета за диалога са извлечени чисто
+  assert.equal(rec.supplierId, '');
+  assert.ok(rec.unknownSupplierDraft);
+  assert.equal(rec.unknownSupplierDraft.name, '„ТОПЛИВО“ АД');
+  assert.equal(rec.unknownSupplierDraft.eik, '831924394');
+  assert.equal(rec.unknownSupplierDraft.vatNumber, 'BG831924394');
+  assert.equal(rec.unknownSupplierDraft.registeredAddress, 'гр. София, ул. Солунска № 2');
+  assert.equal(rec.unknownSupplierDraft.molName, 'инж. Стоян Стоянов');
+  assert.equal(rec.unknownSupplierDraft.phone, '+359 2 933 36 00');
+  assert.equal(rec.unknownSupplierDraft.email, 'sales@toplivo.bg');
+  assert.equal(rec.unknownSupplierDraft.bankName, 'УниКредит Булбанк АД');
+  assert.equal(rec.unknownSupplierDraft.iban, 'BG18UNCR70001512345678');
+  assert.equal(rec.unknownSupplierDraft.bic, 'UNCRBGSF');
+
+  // Защита срещу объркване с получателя Артекс в reconcileParsedInvoiceWithState
+  const accidentalBuyerRec = reconcileParsedInvoiceWithState(
+    {
+      ...aiParsed,
+      supplierName: '„АРТЕКС ИНЖЕНЕРИНГ“ АД',
+      supplierEik: '121011576',
+      supplierVatNumber: 'BG121011576',
+    },
+    {
+      supplierId: '',
+      orderId: '',
+      siteId: snapBefore.sites[0].id,
+      warehouseId: snapBefore.warehouses[0].id,
+    },
+    {
+      ...snapBefore,
+      companyProfile: snapBefore.settings.companyProfile,
+    }
+  );
+  assert.equal(
+    accidentalBuyerRec.unknownSupplierDraft,
+    null,
+    'Получателят „АРТЕКС ИНЖЕНЕРИНГ“ АД никога не трябва да се предлага като нов доставчик'
+  );
+
+  // 3) СТРИКТЕН HUMAN-IN-THE-LOOP: преди потвърждение (или при натискане на „Откажи (ще избера ръчно)“)
+  // в базата и одитния лог НЯМА никакви записи!
+  const snapBeforeConfirm = await repo.getSnapshot();
+  assert.equal(
+    snapBeforeConfirm.suppliers.length,
+    suppliersCountBefore,
+    'AI НЕ трябва да записва доставчик автоматично преди потвърждение от оператора'
+  );
+  assert.equal(
+    snapBeforeConfirm.auditLogs.length,
+    auditCountBefore,
+    'Преди потвърждение от оператора НЕ трябва да има нови записи в erp_audit'
+  );
+
+  // 4) Валидация на български ЕИК преди потвърждение (грешна контролна цифра или ЕИК на Артекс се блокират чисто)
+  const badCheckDigit = validateSupplierDraftForConfirmation(
+    { ...rec.unknownSupplierDraft, eik: '831924395' },
+    snapBeforeConfirm.suppliers,
+    snapBeforeConfirm.settings.companyProfile
+  );
+  assert.equal(badCheckDigit.ok, false);
+  assert.equal(badCheckDigit.eikChecksumValid, false);
+
+  await assert.rejects(
+    confirmAiUnknownSupplierCreation({
+      engine,
+      ctx: makeOkdCtx({ idempotencyKey: 'TEST-BAD-EIK-TOPLIVO' }),
+      draft: { ...rec.unknownSupplierDraft, eik: '831924395' },
+      existingSuppliers: snapBeforeConfirm.suppliers,
+      companyProfile: snapBeforeConfirm.settings.companyProfile,
+    }),
+    ValidationError
+  );
+
+  // 5) Операторът натиска „Потвърди и създай доставчика“ -> създава се с код SUP-XXXX, записва се aiAssisted: true в erp_audit
+  const validCheck = validateSupplierDraftForConfirmation(
+    rec.unknownSupplierDraft,
+    snapBeforeConfirm.suppliers,
+    snapBeforeConfirm.settings.companyProfile
+  );
+  assert.equal(validCheck.ok, true);
+  assert.equal(validCheck.eikChecksumValid, true);
+
+  const createdSupplier = await confirmAiUnknownSupplierCreation({
+    engine,
+    ctx: makeOkdCtx({ idempotencyKey: 'TEST-CONFIRM-AI-SUP-TOPLIVO' }),
+    draft: rec.unknownSupplierDraft,
+    existingSuppliers: snapBeforeConfirm.suppliers,
+    companyProfile: snapBeforeConfirm.settings.companyProfile,
+    defaultPaymentTermsDays: 30,
+    aiModel: aiParsed.model,
+    aiConfidencePct: aiParsed.confidencePct,
+  });
+
+  assert.match(
+    createdSupplier.code || '',
+    /^SUP-\d{4}$/,
+    `Новият доставчик трябва да получи автоматичен код SUP-XXXX (получен: ${createdSupplier.code})`
+  );
+  assert.equal(createdSupplier.name, '„ТОПЛИВО“ АД');
+  assert.equal(createdSupplier.eik, '831924394');
+  assert.equal(createdSupplier.vatNumber, 'BG831924394');
+  assert.equal(createdSupplier.registeredAddress, 'гр. София, ул. Солунска № 2');
+  assert.equal(createdSupplier.molName, 'инж. Стоян Стоянов');
+  assert.equal(createdSupplier.phone, '+359 2 933 36 00');
+  assert.equal(createdSupplier.email, 'sales@toplivo.bg');
+  assert.equal(createdSupplier.bankName, 'УниКредит Булбанк АД');
+  assert.equal(createdSupplier.iban, 'BG18UNCR70001512345678');
+
+  const snapAfterConfirm = await repo.getSnapshot();
+  assert.equal(snapAfterConfirm.suppliers.length, suppliersCountBefore + 1);
+
+  const supplierAudit = snapAfterConfirm.auditLogs.find(
+    (a) => a.entityId === createdSupplier.id && a.action === 'CREATE_SUPPLIER'
+  );
+  assert.ok(supplierAudit, 'Създаването на доставчика трябва да се запише в erp_audit');
+  assert.equal(supplierAudit.aiAssisted, true, 'erp_audit трябва да съдържа aiAssisted: true');
+  assert.equal(supplierAudit.aiModel, 'gemini-2.5-flash');
+  assert.equal(supplierAudit.aiConfidencePct, 97);
+
+  // Защита от дублиран ЕИК при повторен опит за потвърждаване със същия ЕИК 831924394
+  const dupCheck = validateSupplierDraftForConfirmation(
+    rec.unknownSupplierDraft,
+    snapAfterConfirm.suppliers,
+    snapAfterConfirm.settings.companyProfile
+  );
+  assert.equal(dupCheck.ok, false);
+  assert.equal(dupCheck.duplicateSupplier?.id, createdSupplier.id);
+
+  await assert.rejects(
+    confirmAiUnknownSupplierCreation({
+      engine,
+      ctx: makeOkdCtx({ idempotencyKey: 'TEST-DUP-AI-SUP-TOPLIVO' }),
+      draft: rec.unknownSupplierDraft,
+      existingSuppliers: snapAfterConfirm.suppliers,
+      companyProfile: snapAfterConfirm.settings.companyProfile,
+    }),
+    ValidationError
+  );
+
+  // Свързване на новосъздадения доставчик с фактурата
+  const linesNetSum = Number(
+    rec.mappedLines.reduce((acc, l) => acc + l.lineTotalEur, 0).toFixed(2)
+  );
+  const linkedInvoice = await engine.createInvoiceWith3WayMatch(
+    makeOkdCtx({
+      idempotencyKey: 'TEST-LINKED-INV-TOPLIVO',
+      aiAssisted: true,
+      aiModel: aiParsed.model,
+      aiConfidencePct: aiParsed.confidencePct,
+    }),
+    {
+      number: rec.documentNumber!,
+      supplierId: createdSupplier.id,
+      invoiceQty: Number(rec.mappedLines.reduce((s, l) => s + l.qtyReceived, 0).toFixed(3)),
+      totalAmountEur: linesNetSum,
+      priceMode: 'excl_vat',
+      vatRegime: '20_standard',
+      issuedAt: rec.docDateIso,
+      siteAllocations: [{ siteId: snapAfterConfirm.sites[0].id, pct: 100 }],
+      aiExtracted: true,
+      lineItems: rec.mappedLines.map((l) => ({
+        materialId: l.materialId || l.vendorSkuCode || 'UNMAPPED',
+        materialName: l.vendorDescription,
+        unit: l.vendorUnit,
+        orderedQty: l.qtyReceived,
+        receivedQty: l.qtyReceived,
+        invoicedQty: l.qtyReceived,
+        unitPriceEur: l.unitPriceEur,
+        totalEur: l.lineTotalEur,
+      })),
+    }
+  );
+  assert.equal(linkedInvoice.supplierId, createdSupplier.id);
+
+  // 6) Статична проверка на диалога и компактните банери в ErpDocumentWorkspace.tsx
+  const wsPath = path.join(process.cwd(), 'src/components/erp/ErpDocumentWorkspace.tsx');
+  const wsSrc = fs.readFileSync(wsPath, 'utf8');
+  assert.ok(wsSrc.includes('Нов доставчик извън справочника - да го създам ли?'));
+  assert.ok(wsSrc.includes('Потвърди и създай доставчика'));
+  assert.ok(wsSrc.includes('Откажи (ще избера ръчно)'));
+  assert.ok(wsSrc.includes('erp-doc-banners-stack'));
+  assert.equal(/<select[\s>]/g.test(wsSrc), false, 'Не са позволени native <select> елементи');
 });

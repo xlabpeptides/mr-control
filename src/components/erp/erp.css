@@ -2382,6 +2382,8 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+  padding-top: 2px;
+  scroll-margin-top: 108px;
   transition: grid-template-columns 0.2s ease;
 }
 
@@ -2483,7 +2485,105 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
+  padding-top: 2px;
+  scroll-margin-top: 108px;
+}
+
+.arteks-erp-root .erp-doc-banners-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  scroll-margin-top: 108px;
+}
+
+.arteks-erp-root .erp-doc-banner {
+  padding: 5px 10px;
+  min-height: 30px;
+  border-radius: 6px;
+  font-size: 11.8px;
+  font-weight: 600;
+  line-height: 1.28;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.arteks-erp-root .erp-doc-banner.amber {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-left: 3.5px solid #f59e0b;
+  color: #92400e;
+}
+
+.arteks-erp-root .erp-doc-banner.red {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-left: 3.5px solid #ef4444;
+  color: #991b1b;
+}
+
+.arteks-erp-root .erp-doc-banner.green {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-left: 3.5px solid #16a34a;
+  color: #166534;
+}
+
+.arteks-erp-root .erp-doc-banner-content {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.arteks-erp-root .erp-doc-banner-btn {
+  height: 25px;
+  min-height: 25px;
+  padding: 2px 9px;
+  font-size: 11.2px;
+  font-weight: 700;
+  border-radius: 5px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.arteks-erp-root .erp-ai-supplier-modal {
+  width: min(590px, 95vw);
+  max-height: 92vh;
+  background: #ffffff;
+  border-radius: 12px;
+  border: 1.5px solid #93c5fd;
+  box-shadow: 0 20px 48px rgba(7, 29, 73, 0.24);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.arteks-erp-root .erp-ai-supplier-head {
+  padding: 12px 16px;
+  background: linear-gradient(135deg, #f0f7ff 0%, #e6f0fc 100%);
+  border-bottom: 1px solid #bfdbfe;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.arteks-erp-root .erp-ai-supplier-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 12px;
+}
+
+@media (max-width: 600px) {
+  .arteks-erp-root .erp-ai-supplier-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .arteks-erp-root .erp-doc-actionbar {
@@ -2491,12 +2591,12 @@
   border: 1px solid #cbd5e1;
   border-bottom: 2px solid #cbd5e1;
   border-radius: 9px;
-  padding: 12px 16px;
+  padding: 10px 14px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 

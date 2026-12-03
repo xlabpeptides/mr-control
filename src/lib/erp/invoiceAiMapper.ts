@@ -1,16 +1,22 @@
-import type {
-  ErpBrigade,
-  ErpMaterial,
-  ErpOrder,
-  ErpSite,
-  ErpStateSnapshot,
-  ErpSupplier,
-  ErpWarehouse,
+import {
+  type ActorContext,
+  type ErpBrigade,
+  type ErpCompanyProfile,
+  type ErpMaterial,
+  type ErpOrder,
+  type ErpSite,
+  type ErpStateSnapshot,
+  type ErpSupplier,
+  type ErpWarehouse,
+  ValidationError,
 } from './types';
 import type { AiInvoiceParseResult, AiParsedInvoiceLine } from './geminiClient';
-import { getDocumentLines } from './engine';
+import { findDuplicateEik } from './codeGenerator';
+import { type ErpEngine, getDocumentLines } from './engine';
 import { matchOfferLineToCatalog } from './offerMatcher';
+import { isBuyerOwnCompanyIdentity } from './supplierExtractor';
 import { resolveSiteAndWarehouseFromText } from './universalDocReader';
+import { validateBulgarianEik } from './vatAndBank';
 
 export interface UnknownSupplierDraft {
   name: string;
@@ -398,36 +404,59 @@ export function reconcileParsedInvoiceWithState(
     materials: ErpMaterial[];
     kssMappingRules?: ErpStateSnapshot['kssMappingRules'];
     brigades?: ErpBrigade[];
+    companyProfile?: Partial<ErpCompanyProfile>;
   }
 ): ReconciledInvoiceResult {
-  const cleanEik = normalizeEikDigits(parsed.supplierEik || parsed.supplierVatNumber);
+  const isBuyerMistake = isBuyerOwnCompanyIdentity(
+    {
+      name: parsed.supplierName,
+      eik: parsed.supplierEik,
+      vatNumber: parsed.supplierVatNumber,
+      iban: parsed.supplierIban,
+    },
+    state.companyProfile
+  );
+
+  const safeSupplierName = isBuyerMistake ? '' : (parsed.supplierName || '').trim();
+  const cleanEik = isBuyerMistake
+    ? ''
+    : normalizeEikDigits(parsed.supplierEik || parsed.supplierVatNumber);
+
   const matchedSupplier = matchSupplierFromInvoice(
     state.suppliers,
-    parsed.supplierName,
-    cleanEik || parsed.supplierEik
+    safeSupplierName,
+    cleanEik || (isBuyerMistake ? undefined : parsed.supplierEik)
   );
 
   // 1. Доставчик: ако НЕ е намерен в справочника -> ЗАДЪЛЖИТЕЛНО изчистваме supplierId!
   const nextSupplierId = matchedSupplier ? matchedSupplier.id : '';
-  const hasExtractedSupplierIdentity = Boolean(
-    (parsed.supplierName && parsed.supplierName.trim()) || cleanEik
-  );
+  const hasExtractedSupplierIdentity = Boolean(safeSupplierName || cleanEik);
+
+  const normalizedVat = !isBuyerMistake && parsed.supplierVatNumber
+    ? parsed.supplierVatNumber.replace(/\s+/g, '').toUpperCase()
+    : cleanEik
+      ? `BG${cleanEik}`
+      : undefined;
+  const normalizedIban = !isBuyerMistake && parsed.supplierIban
+    ? parsed.supplierIban.replace(/\s+/g, '').toUpperCase()
+    : undefined;
+  const normalizedBic = !isBuyerMistake && parsed.supplierBic
+    ? parsed.supplierBic.replace(/\s+/g, '').toUpperCase()
+    : undefined;
 
   const unknownSupplierDraft: UnknownSupplierDraft | null =
     !matchedSupplier && hasExtractedSupplierIdentity
       ? {
-          name: (parsed.supplierName || `Доставчик ЕИК ${cleanEik}`).trim(),
+          name: (safeSupplierName || `Доставчик ЕИК ${cleanEik}`).trim(),
           eik: cleanEik,
-          vatNumber:
-            parsed.supplierVatNumber?.trim() ||
-            (cleanEik ? `BG${cleanEik}` : undefined),
-          registeredAddress: parsed.supplierAddress?.trim() || undefined,
-          molName: parsed.supplierMol?.trim() || undefined,
-          phone: parsed.supplierPhone?.trim() || undefined,
-          email: parsed.supplierEmail?.trim() || undefined,
-          bankName: parsed.supplierBankName?.trim() || undefined,
-          iban: parsed.supplierIban?.trim() || undefined,
-          bic: parsed.supplierBic?.trim() || undefined,
+          vatNumber: normalizedVat || undefined,
+          registeredAddress: !isBuyerMistake ? parsed.supplierAddress?.trim() || undefined : undefined,
+          molName: !isBuyerMistake ? parsed.supplierMol?.trim() || undefined : undefined,
+          phone: !isBuyerMistake ? parsed.supplierPhone?.trim() || undefined : undefined,
+          email: !isBuyerMistake ? parsed.supplierEmail?.trim() || undefined : undefined,
+          bankName: !isBuyerMistake ? parsed.supplierBankName?.trim() || undefined : undefined,
+          iban: normalizedIban || undefined,
+          bic: normalizedBic || undefined,
         }
       : null;
 
@@ -565,17 +594,138 @@ export function reconcileParsedInvoiceWithState(
   };
 }
 
+export interface SupplierDraftValidationResult {
+  ok: boolean;
+  cleanEik: string;
+  normalizedVatNumber?: string;
+  normalizedIban?: string;
+  eikChecksumValid: boolean;
+  duplicateSupplier?: ErpSupplier;
+  errorBg?: string;
+}
+
 /**
- * Помощен генератор на входни данни за eng.createSupplier при 1-клик създаване от фактура.
+ * Валидира черновата на нов доставчик преди потвърждение от оператора:
+ * - задължително фирмено име;
+ * - валиден български ЕИК (9 или 13 цифри + официална контролна цифра);
+ * - защита от въвеждане на ЕИК на получателя (Артекс Инженеринг АД);
+ * - защита от дублиран ЕИК спрямо наличните доставчици в справочника.
+ */
+export function validateSupplierDraftForConfirmation(
+  draft: UnknownSupplierDraft,
+  existingSuppliers: ErpSupplier[],
+  companyProfile?: Partial<ErpCompanyProfile>,
+  opts?: { allowInvalidChecksum?: boolean }
+): SupplierDraftValidationResult {
+  const cleanName = (draft.name || '').trim();
+  const cleanEik = normalizeEikDigits(draft.eik);
+  const normalizedVatNumber = draft.vatNumber?.trim()
+    ? draft.vatNumber.replace(/\s+/g, '').toUpperCase()
+    : cleanEik
+      ? `BG${cleanEik}`
+      : undefined;
+  const normalizedIban = draft.iban?.trim()
+    ? draft.iban.replace(/\s+/g, '').toUpperCase()
+    : undefined;
+
+  if (!cleanName) {
+    return {
+      ok: false,
+      cleanEik,
+      normalizedVatNumber,
+      normalizedIban,
+      eikChecksumValid: false,
+      errorBg: 'Въведете име на доставчика преди потвърждение.',
+    };
+  }
+
+  if (!/^(\d{9}|\d{13})$/.test(cleanEik)) {
+    return {
+      ok: false,
+      cleanEik,
+      normalizedVatNumber,
+      normalizedIban,
+      eikChecksumValid: false,
+      errorBg: 'Въведете валиден 9- или 13-цифрен български ЕИК на доставчика.',
+    };
+  }
+
+  if (
+    isBuyerOwnCompanyIdentity(
+      {
+        name: cleanName,
+        eik: cleanEik,
+        vatNumber: normalizedVatNumber,
+        iban: normalizedIban,
+      },
+      companyProfile
+    )
+  ) {
+    return {
+      ok: false,
+      cleanEik,
+      normalizedVatNumber,
+      normalizedIban,
+      eikChecksumValid: false,
+      errorBg: 'Посоченият ЕИК принадлежи на получателя по фактурата, а не на доставчика.',
+    };
+  }
+
+  const dup = findDuplicateEik(cleanEik, existingSuppliers);
+  if (dup) {
+    return {
+      ok: false,
+      cleanEik,
+      normalizedVatNumber,
+      normalizedIban,
+      eikChecksumValid: true,
+      duplicateSupplier: dup,
+      errorBg: `Доставчик с ЕИК ${cleanEik} вече съществува в справочника (${dup.code || dup.id} · ${dup.name}).`,
+    };
+  }
+
+  const eikCheck = validateBulgarianEik(cleanEik);
+  if (!eikCheck.valid && !opts?.allowInvalidChecksum) {
+    return {
+      ok: false,
+      cleanEik,
+      normalizedVatNumber,
+      normalizedIban,
+      eikChecksumValid: false,
+      errorBg: `Невалиден български ЕИК (${eikCheck.error || 'грешна контролна цифра'}). Проверете цифрите от фактурата.`,
+    };
+  }
+
+  return {
+    ok: true,
+    cleanEik,
+    normalizedVatNumber,
+    normalizedIban,
+    eikChecksumValid: eikCheck.valid,
+  };
+}
+
+/**
+ * Помощен генератор на входни данни за eng.createSupplier при потвърдено създаване от фактура.
  */
 export function buildSupplierCreateInputFromDraft(
   draft: UnknownSupplierDraft,
   defaultPaymentTermsDays: number = 30
 ) {
   const cleanEik = normalizeEikDigits(draft.eik);
-  const vatNum =
-    draft.vatNumber?.trim() || (cleanEik ? `BG${cleanEik}` : undefined);
+  const vatNum = draft.vatNumber?.trim()
+    ? draft.vatNumber.replace(/\s+/g, '').toUpperCase()
+    : cleanEik
+      ? `BG${cleanEik}`
+      : undefined;
+  const cleanIban = draft.iban?.trim()
+    ? draft.iban.replace(/\s+/g, '').toUpperCase()
+    : undefined;
+  const cleanBic = draft.bic?.trim()
+    ? draft.bic.replace(/\s+/g, '').toUpperCase()
+    : undefined;
   return {
+    code: 'AUTO',
     name: draft.name.trim(),
     eik: cleanEik || draft.eik.trim(),
     vatNumber: vatNum,
@@ -583,13 +733,51 @@ export function buildSupplierCreateInputFromDraft(
     molName: draft.molName?.trim() || undefined,
     registeredAddress: draft.registeredAddress?.trim() || undefined,
     bankName: draft.bankName?.trim() || undefined,
-    iban: draft.iban?.trim() || undefined,
-    bic: draft.bic?.trim() || undefined,
+    iban: cleanIban || undefined,
+    bic: cleanBic || undefined,
     category: 'Строителни материали',
     contactName: draft.molName?.trim() || 'Търговски отдел',
     phone: draft.phone?.trim() || '',
     email: draft.email?.trim() || '',
-    notes: 'Автоматично създаден от входяща фактура (AI разчитане)',
+    notes: 'Автоматично създаден от входяща фактура след потвърждение от оператор',
     paymentTermsDays: defaultPaymentTermsDays,
   };
+}
+
+/**
+ * Потвърждава и създава нов доставчик от AI-разчетена фактура (Human-in-the-Loop):
+ * валидира ЕИК и уникалност, записва през ErpEngine с автоматичен код SUP-XXXX
+ * и отбелязва aiAssisted: true в одитния журнал (erp_audit).
+ */
+export async function confirmAiUnknownSupplierCreation(opts: {
+  engine: ErpEngine;
+  ctx: ActorContext;
+  draft: UnknownSupplierDraft;
+  existingSuppliers: ErpSupplier[];
+  companyProfile?: Partial<ErpCompanyProfile>;
+  defaultPaymentTermsDays?: number;
+  aiModel?: string;
+  aiConfidencePct?: number;
+  allowInvalidChecksum?: boolean;
+}): Promise<ErpSupplier> {
+  const check = validateSupplierDraftForConfirmation(
+    opts.draft,
+    opts.existingSuppliers,
+    opts.companyProfile,
+    { allowInvalidChecksum: opts.allowInvalidChecksum }
+  );
+  if (!check.ok) {
+    throw new ValidationError(check.errorBg || 'Невалидни данни за нов доставчик.');
+  }
+  const payload = buildSupplierCreateInputFromDraft(
+    opts.draft,
+    opts.defaultPaymentTermsDays ?? 30
+  );
+  const aiCtx: ActorContext = {
+    ...opts.ctx,
+    aiAssisted: true,
+    ...(opts.aiModel ? { aiModel: opts.aiModel } : {}),
+    ...(opts.aiConfidencePct !== undefined ? { aiConfidencePct: opts.aiConfidencePct } : {}),
+  };
+  return opts.engine.createSupplier(aiCtx, payload);
 }

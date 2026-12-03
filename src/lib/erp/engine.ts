@@ -7,6 +7,7 @@ import {
   nextSubcontractorCode,
   nextSupplierCode,
   normalizeCameraEventStructured,
+  normalizeEik,
   resolveKnownVehicleOwner,
   sanitizeAlarmTextBg,
 } from './codeGenerator';
@@ -7760,13 +7761,14 @@ export class ErpEngine {
       await this.ensureIdempotency(tx, ctx.idempotencyKey);
       this.warnInvalidEikInTx(tx, 'supplier', input.name, input.eik, input.vatNumber);
       const cfgForTerms = await tx.get<GlobalSettings>('erp_meta', 'config');
+      const normalizedSupplierEik = normalizeEik(input.eik) || input.eik.trim();
       const sup: ErpSupplier = {
         id: uid('SUP'),
         code: resolvedCode,
         name: input.name.trim(),
-        eik: input.eik.trim(),
+        eik: normalizedSupplierEik,
         vatNumber: isVatReg
-          ? input.vatNumber?.trim() || defaultVatNumberFromEik(input.eik)
+          ? input.vatNumber?.trim() || defaultVatNumberFromEik(normalizedSupplierEik)
           : input.vatNumber?.trim() || undefined,
         vatRegistered: isVatReg,
         molName: input.molName?.trim() || undefined,

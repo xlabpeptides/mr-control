@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { defaultSiteIdForScope, formatAuditEntryBg } from '@/lib/erp/catalog';
+import { nextSupplierCode } from '@/lib/erp/codeGenerator';
 import { useErp } from '@/lib/erp/context';
 import {
   buildProcurementPlanFromKss,
@@ -16,7 +17,7 @@ import {
   type AiInvoiceParseResult,
 } from '@/lib/erp/geminiClient';
 import {
-  buildSupplierCreateInputFromDraft,
+  confirmAiUnknownSupplierCreation,
   formatDateBg,
   isTransportOrServiceDescription,
   matchInvoiceLineToCatalogStrict,
@@ -24,6 +25,7 @@ import {
   normalizeEikDigits,
   parseDateBgToIso,
   reconcileParsedInvoiceWithState,
+  validateSupplierDraftForConfirmation,
   type UnknownSupplierDraft,
 } from '@/lib/erp/invoiceAiMapper';
 import type {
@@ -570,7 +572,31 @@ export function ErpDocumentWorkspace({
   const [aiParseResult, setAiParseResult] = useState<AiInvoiceParseResult | null>(null);
   const [aiParseError, setAiParseError] = useState<string | null>(null);
   const [unknownSupplierDraft, setUnknownSupplierDraft] = useState<UnknownSupplierDraft | null>(null);
+  const [aiSupplierModalOpen, setAiSupplierModalOpen] = useState<boolean>(false);
+  const [aiSupplierFormError, setAiSupplierFormError] = useState<string | null>(null);
+  const [aiSupplierAllowChecksumOverride, setAiSupplierAllowChecksumOverride] = useState<boolean>(false);
+  const [supplierCreatedNotice, setSupplierCreatedNotice] = useState<{
+    code: string;
+    name: string;
+    eik: string;
+  } | null>(null);
   const [siteUnspecifiedWarning, setSiteUnspecifiedWarning] = useState<boolean>(false);
+  const docMainRef = useRef<HTMLDivElement | null>(null);
+
+  const ensureTopBannersVisible = (smooth = true) => {
+    if (typeof window === 'undefined' || !docMainRef.current) return;
+    const rect = docMainRef.current.getBoundingClientRect();
+    if (rect.top < 100) {
+      window.scrollBy({
+        top: rect.top - 106,
+        behavior: smooth ? 'smooth' : 'auto',
+      });
+    }
+  };
+
+  useEffect(() => {
+    ensureTopBannersVisible(false);
+  }, []);
 
   const [docStatusLabel, setDocStatusLabel] = useState<string>(() => {
     if (isEditMode) {
@@ -1328,6 +1354,8 @@ export function ErpDocumentWorkspace({
         effectiveResolvedSupplierId = byHelper.id;
         setSupplierId(byHelper.id);
         setUnknownSupplierDraft(null);
+        setAiSupplierModalOpen(false);
+        setSupplierCreatedNotice(null);
         if (byHelper.id !== supplierId) {
           setOrderId('');
         }
@@ -1336,11 +1364,24 @@ export function ErpDocumentWorkspace({
         effectiveResolvedSupplierId = '';
         setSupplierId('');
         setOrderId('');
+        setSupplierCreatedNotice(null);
         setUnknownSupplierDraft({
           name: (meta.supplierName || `Доставчик ЕИК ${cleanEik}`).trim(),
           eik: cleanEik,
-          vatNumber: cleanEik ? `BG${cleanEik}` : undefined,
+          vatNumber: meta.supplierVatNumber || (cleanEik ? `BG${cleanEik}` : undefined),
+          registeredAddress: meta.supplierAddress,
+          molName: meta.supplierMol,
+          phone: meta.supplierPhone,
+          email: meta.supplierEmail,
+          bankName: meta.supplierBankName,
+          iban: meta.supplierIban,
+          bic: meta.supplierBic,
         });
+        if ((kind === 'delivery' || kind === 'invoice') && can('create_supplier', 3)) {
+          setAiSupplierFormError(null);
+          setAiSupplierAllowChecksumOverride(false);
+          setAiSupplierModalOpen(true);
+        }
       }
     }
 
@@ -1449,6 +1490,7 @@ export function ErpDocumentWorkspace({
       subcontractors: state.subcontractors,
       sites: state.sites,
       warehouses: state.warehouses,
+      companyProfile: state.settings.companyProfile,
     });
     setUploadedScanFiles((prev) =>
       prev.map((sf) => (sf.name === activeScanItem.name ? { ...sf, parsedDoc: nextDoc } : sf))
@@ -1484,6 +1526,7 @@ export function ErpDocumentWorkspace({
             subcontractors: state.subcontractors,
             sites: state.sites,
             warehouses: state.warehouses,
+            companyProfile: state.settings.companyProfile,
           },
         });
         const isVisual = parsedDoc.format === 'pdf' || parsedDoc.format === 'image';
@@ -1562,6 +1605,7 @@ export function ErpDocumentWorkspace({
             : undefined),
         materials: state.materials,
         suppliers: state.suppliers,
+        companyProfile: state.settings.companyProfile,
       });
 
       setAiParseResult(parsed);
@@ -1583,17 +1627,27 @@ export function ErpDocumentWorkspace({
           materials: state.materials,
           kssMappingRules: state.kssMappingRules,
           brigades: state.brigades,
+          companyProfile: state.settings.companyProfile,
         }
       );
 
       setSupplierId(rec.supplierId);
       setUnknownSupplierDraft(rec.unknownSupplierDraft);
+      setSupplierCreatedNotice(null);
+      if (rec.unknownSupplierDraft && can('create_supplier', 3)) {
+        setAiSupplierFormError(null);
+        setAiSupplierAllowChecksumOverride(false);
+        setAiSupplierModalOpen(true);
+      } else {
+        setAiSupplierModalOpen(false);
+      }
       setOrderId(rec.orderId);
       setSiteId(rec.siteId);
       setWarehouseId(rec.warehouseId);
       if (rec.levelCode !== undefined) setLevelCode(rec.levelCode);
       if (rec.brigadeId) setBrigadeId(rec.brigadeId);
       setSiteUnspecifiedWarning(rec.siteUnspecifiedWarning);
+      ensureTopBannersVisible(true);
 
       if (rec.documentNumber) setInvoiceNumber(rec.documentNumber);
       if (rec.docDateIso) setDocDate(rec.docDateIso);
@@ -1648,38 +1702,49 @@ export function ErpDocumentWorkspace({
     }
   };
 
-  const handleCreateSupplierOneClick = async () => {
+  const handleConfirmCreateSupplierFromModal = async () => {
     if (!unknownSupplierDraft) return;
-    const cleanEik = normalizeEikDigits(unknownSupplierDraft.eik);
-    if (!cleanEik || (cleanEik.length !== 9 && cleanEik.length !== 13)) {
-      showToast(
-        'За автоматично създаване на доставчик е необходим валиден 9- или 13-цифрен ЕИК от фактурата.',
-        'warn'
+    setAiSupplierFormError(null);
+    const check = validateSupplierDraftForConfirmation(
+      unknownSupplierDraft,
+      state.suppliers,
+      state.settings.companyProfile,
+      { allowInvalidChecksum: aiSupplierAllowChecksumOverride }
+    );
+    if (!check.ok) {
+      setAiSupplierFormError(
+        check.errorBg || 'Проверете въведените данни за доставчика преди потвърждение.'
       );
       return;
     }
-    const existing = state.suppliers.find(
-      (s) => normalizeEikDigits(s.eik) === cleanEik && !s.archived
-    );
-    if (existing) {
-      setSupplierId(existing.id);
-      setUnknownSupplierDraft(null);
-      setOrderId('');
-      showToast(`Доставчикът „${existing.name}“ е избран от справочника.`, 'ok');
-      return;
-    }
-    const payload = buildSupplierCreateInputFromDraft(
-      unknownSupplierDraft,
-      state.settings.defaultPaymentTermsDays || 30
-    );
+
     const created = await runMutation(
-      (eng, ctx) => eng.createSupplier(ctx, payload),
-      `Доставчикът „${payload.name}“ (ЕИК ${payload.eik}) е създаден и избран във фактурата.`
+      (eng, rawCtx) =>
+        confirmAiUnknownSupplierCreation({
+          engine: eng,
+          ctx: rawCtx,
+          draft: unknownSupplierDraft,
+          existingSuppliers: state.suppliers,
+          companyProfile: state.settings.companyProfile,
+          defaultPaymentTermsDays: state.settings.defaultPaymentTermsDays || 30,
+          aiModel: aiParseResult?.model || geminiConfig.model,
+          aiConfidencePct: aiParseResult?.confidencePct,
+          allowInvalidChecksum: aiSupplierAllowChecksumOverride,
+        }),
+      `Доставчикът „${unknownSupplierDraft.name.trim()}“ (ЕИК ${check.cleanEik}) е създаден и избран във фактурата.`
     );
     if (created) {
       setSupplierId(created.id);
       setUnknownSupplierDraft(null);
       setOrderId('');
+      setAiSupplierModalOpen(false);
+      setAiSupplierFormError(null);
+      setAiSupplierAllowChecksumOverride(false);
+      setSupplierCreatedNotice({
+        code: created.code || created.id,
+        name: created.name,
+        eik: created.eik,
+      });
     }
   };
 
@@ -1730,6 +1795,8 @@ export function ErpDocumentWorkspace({
     if (!ord) return;
     setSupplierId(ord.supplierId);
     setUnknownSupplierDraft(null);
+    setAiSupplierModalOpen(false);
+    setSupplierCreatedNotice(null);
     setSiteId(ord.siteId);
     setSiteUnspecifiedWarning(false);
     const ordSite = state.sites.find((s) => s.id === ord.siteId);
@@ -2454,8 +2521,14 @@ export function ErpDocumentWorkspace({
 
     if (kind === 'delivery') {
       if (alsoCreateInvoice && !supplierId) {
-        showToast('Изберете или създайте доставчика с 1 клик преди запис на фактурата.', 'warn');
         setConfirmModalOpen(false);
+        if (unknownSupplierDraft && can('create_supplier', 3)) {
+          setAiSupplierFormError(null);
+          setAiSupplierModalOpen(true);
+          showToast('Потвърдете новия доставчик в прозореца или изберете доставчик ръчно.', 'warn');
+        } else {
+          showToast('Изберете доставчик от справочника преди запис на фактурата.', 'warn');
+        }
         return;
       }
       const res = await runMutation(async (eng, rawCtx) => {
@@ -3147,7 +3220,7 @@ export function ErpDocumentWorkspace({
       )}
 
       {/* MAIN DOCUMENT WORKSPACE */}
-      <div className="erp-doc-main">
+      <div ref={docMainRef} className="erp-doc-main">
         <style>{`@media print { .erp-print-company-header { display: block !important; } }`}</style>
         <div
           className="erp-print-company-header"
@@ -3286,129 +3359,109 @@ export function ErpDocumentWorkspace({
           </div>
         </div>
 
-        {/* Financial Protection Lock Banner for Approved/Paid/Closed-Period Documents */}
-        {isFinancialLocked && (
-          <div
-            role="status"
-            style={{
-              padding: '10px 14px',
-              borderRadius: 8,
-              background: '#fffbeb',
-              border: '1.5px solid #f59e0b',
-              color: '#92400e',
-              fontWeight: 700,
-              fontSize: 12.5,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-            }}
-          >
-            <ErpIcon name="lock" size={16} />
-            <span>
-              Одобрен/платен документ: финансовите редове са заключени, позволена е редакция само на бележки и прикачени файлове; за корекция на суми използвайте сторно или кредитно известие.
-            </span>
-          </div>
-        )}
-
-        {/* Yellow Info Banner for Unknown Supplier (with 1-Click Creation) */}
-        {(kind === 'delivery' || kind === 'invoice' || kind === 'order') &&
-          unknownSupplierDraft &&
-          !supplierId && (
-            <div
-              role="status"
-              style={{
-                padding: '10px 14px',
-                borderRadius: 8,
-                background: '#fffbeb',
-                border: '1.5px solid #f59e0b',
-                color: '#92400e',
-                fontWeight: 700,
-                fontSize: 12.5,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <ErpIcon name="alert" size={16} />
-                <span>
-                  Разпознат е нов доставчик извън справочника: {unknownSupplierDraft.name}
-                  {unknownSupplierDraft.eik ? ` (ЕИК ${unknownSupplierDraft.eik})` : ''}
-                </span>
+        {/* Compact Top Status Banners Stack (never clipped under sticky topbar) */}
+        {(isFinancialLocked ||
+          supplierCreatedNotice ||
+          ((kind === 'delivery' || kind === 'invoice' || kind === 'order') &&
+            unknownSupplierDraft &&
+            !supplierId) ||
+          ((kind === 'delivery' || kind === 'invoice') && siteUnspecifiedWarning) ||
+          (kind === 'delivery' && !linkedOrder)) && (
+          <div className="erp-doc-banners-stack">
+            {/* Financial Protection Lock Banner for Approved/Paid/Closed-Period Documents */}
+            {isFinancialLocked && (
+              <div role="status" className="erp-doc-banner amber">
+                <div className="erp-doc-banner-content">
+                  <ErpIcon name="lock" size={14} />
+                  <span>
+                    Одобрен/платен документ: финансовите редове са заключени (за корекция на суми използвайте сторно или кредитно известие).
+                  </span>
+                </div>
               </div>
-              {can('create_supplier', 3) && (
+            )}
+
+            {/* Green Confirmation Banner after AI-assisted Supplier Creation */}
+            {supplierCreatedNotice && (
+              <div role="status" className="erp-doc-banner green">
+                <div className="erp-doc-banner-content">
+                  <ErpIcon name="check" size={14} />
+                  <span>
+                    Създаден и свързан с документа нов доставчик:{' '}
+                    <strong>
+                      {supplierCreatedNotice.code} · {supplierCreatedNotice.name}
+                    </strong>{' '}
+                    (ЕИК {supplierCreatedNotice.eik})
+                  </span>
+                </div>
                 <button
                   type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={busy}
-                  onClick={() => void handleCreateSupplierOneClick()}
-                  style={{ fontWeight: 700 }}
+                  className="btn btn-sm erp-doc-banner-btn"
+                  onClick={() => setSupplierCreatedNotice(null)}
+                  style={{ borderColor: '#86efac', color: '#166534', background: '#dcfce7' }}
                 >
-                  + Създай доставчика с 1 клик
+                  Скрий
                 </button>
+              </div>
+            )}
+
+            {/* Yellow Info Banner for Unknown Supplier (with button to reopen confirmation dialog) */}
+            {(kind === 'delivery' || kind === 'invoice' || kind === 'order') &&
+              unknownSupplierDraft &&
+              !supplierId && (
+                <div role="status" className="erp-doc-banner amber">
+                  <div className="erp-doc-banner-content">
+                    <ErpIcon name="alert" size={14} />
+                    <span>
+                      Нов доставчик извън справочника: <strong>{unknownSupplierDraft.name}</strong>
+                      {unknownSupplierDraft.eik ? ` (ЕИК ${unknownSupplierDraft.eik})` : ''}
+                    </span>
+                  </div>
+                  {can('create_supplier', 3) && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary erp-doc-banner-btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setAiSupplierFormError(null);
+                        setAiSupplierModalOpen(true);
+                      }}
+                    >
+                      + Прегледай и създай доставчика
+                    </button>
+                  )}
+                </div>
               )}
-            </div>
-          )}
 
-        {/* Yellow Warning Banner for Unspecified Construction Site in Invoice */}
-        {(kind === 'delivery' || kind === 'invoice') && siteUnspecifiedWarning && (
-          <div
-            role="status"
-            style={{
-              padding: '10px 14px',
-              borderRadius: 8,
-              background: '#fffbeb',
-              border: '1.5px solid #f59e0b',
-              color: '#92400e',
-              fontWeight: 700,
-              fontSize: 12.5,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <ErpIcon name="alert" size={16} />
-              <span>
-                Обектът не е посочен във фактурата - провери и избери обект/склад преди запис
-              </span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setSiteUnspecifiedWarning(false)}
-              style={{ borderColor: '#f59e0b', color: '#92400e', background: '#fef3c7', fontWeight: 700 }}
-            >
-              Потвърди избрания обект ({activeSite?.code || siteId})
-            </button>
-          </div>
-        )}
+            {/* Yellow Warning Banner for Unspecified Construction Site in Invoice */}
+            {(kind === 'delivery' || kind === 'invoice') && siteUnspecifiedWarning && (
+              <div role="status" className="erp-doc-banner amber">
+                <div className="erp-doc-banner-content">
+                  <ErpIcon name="alert" size={14} />
+                  <span>
+                    Обектът не е посочен във фактурата - проверете и потвърдете обект/склад преди запис.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm erp-doc-banner-btn"
+                  onClick={() => setSiteUnspecifiedWarning(false)}
+                  style={{ borderColor: '#f59e0b', color: '#92400e', background: '#fef3c7' }}
+                >
+                  Потвърди обект ({activeSite?.code || siteId})
+                </button>
+              </div>
+            )}
 
-        {/* Bright Red Banner for Without-Order Delivery */}
-        {kind === 'delivery' && !linkedOrder && (
-          <div
-            style={{
-              padding: '10px 14px',
-              borderRadius: 8,
-              background: '#fef2f2',
-              border: '1.5px solid #ef4444',
-              color: '#991b1b',
-              fontWeight: 700,
-              fontSize: 12.5,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              flexWrap: 'wrap',
-            }}
-          >
-            <span>
-              Доставка без поръчка - изберете поръчка по-долу за автоматично зареждане на отворените редове или продължете за проверка от ОКД.
-            </span>
+            {/* Compact Red Banner for Without-Order Delivery */}
+            {kind === 'delivery' && !linkedOrder && (
+              <div className="erp-doc-banner red">
+                <div className="erp-doc-banner-content">
+                  <span>
+                    Доставка без поръчка - изберете поръчка по-долу за автоматично зареждане или продължете за проверка от ОКД.
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -3879,8 +3932,10 @@ export function ErpDocumentWorkspace({
                           onChange={(e) => {
                             const nextSupId = e.target.value;
                             setSupplierId(nextSupId);
+                            setSupplierCreatedNotice(null);
                             if (nextSupId) {
                               setUnknownSupplierDraft(null);
+                              setAiSupplierModalOpen(false);
                             }
                             if (orderId) {
                               const prevOrd = state.orders.find((o) => o.id === orderId);
@@ -5366,6 +5421,362 @@ export function ErpDocumentWorkspace({
             </div>
           </div>
         </aside>
+      )}
+
+      {/* AI ASSISTANT CONFIRMATION DIALOG FOR AUTO-CREATING NEW SUPPLIER (Human-in-the-Loop) */}
+      {aiSupplierModalOpen && unknownSupplierDraft && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!busy) {
+              setAiSupplierModalOpen(false);
+              setAiSupplierFormError(null);
+            }
+          }}
+        >
+          <div
+            className="erp-ai-supplier-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="erp-ai-supplier-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {(() => {
+              const nextAutoSupCode = nextSupplierCode(
+                state.suppliers,
+                state.settings.numberingPrefixes
+              );
+              const liveCheck = validateSupplierDraftForConfirmation(
+                unknownSupplierDraft,
+                state.suppliers,
+                state.settings.companyProfile,
+                { allowInvalidChecksum: aiSupplierAllowChecksumOverride }
+              );
+              const cleanEik = liveCheck.cleanEik;
+              const checksumOnlyIssue =
+                !liveCheck.ok &&
+                !liveCheck.duplicateSupplier &&
+                (cleanEik.length === 9 || cleanEik.length === 13) &&
+                !liveCheck.eikChecksumValid;
+
+              return (
+                <>
+                  <div className="erp-ai-supplier-head">
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                        <span className="badge blue">AI асистент · Входяща фактура</span>
+                        <span className="badge slate">Автоматичен код: {nextAutoSupCode}</span>
+                      </div>
+                      <h3
+                        id="erp-ai-supplier-modal-title"
+                        style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#0f294a', lineHeight: 1.3 }}
+                      >
+                        Нов доставчик извън справочника - да го създам ли?
+                      </h3>
+                      <div style={{ fontSize: 11.8, color: '#475569', marginTop: 3 }}>
+                        Прегледайте извлечените от фактурата реквизити и при нужда коригирайте преди запис в справочника.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy}
+                      title="Затвори прозореца"
+                      onClick={() => {
+                        setAiSupplierModalOpen(false);
+                        setAiSupplierFormError(null);
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="overlay-body" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {liveCheck.duplicateSupplier && (
+                      <div
+                        role="alert"
+                        style={{
+                          padding: '8px 11px',
+                          borderRadius: 7,
+                          background: '#fffbeb',
+                          border: '1px solid #fcd34d',
+                          color: '#92400e',
+                          fontSize: 12,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span>
+                          Доставчик с ЕИК <strong>{cleanEik}</strong> вече съществува:{' '}
+                          <strong>
+                            {liveCheck.duplicateSupplier.code || liveCheck.duplicateSupplier.id} ·{' '}
+                            {liveCheck.duplicateSupplier.name}
+                          </strong>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={() => {
+                            const dup = liveCheck.duplicateSupplier!;
+                            setSupplierId(dup.id);
+                            setUnknownSupplierDraft(null);
+                            setOrderId('');
+                            setAiSupplierModalOpen(false);
+                            setAiSupplierFormError(null);
+                            showToast(
+                              `Доставчикът „${dup.name}“ е избран от справочника.`,
+                              'ok'
+                            );
+                          }}
+                        >
+                          Избери от справочника
+                        </button>
+                      </div>
+                    )}
+
+                    {aiSupplierFormError && !liveCheck.duplicateSupplier && (
+                      <div
+                        role="alert"
+                        style={{
+                          padding: '8px 11px',
+                          borderRadius: 7,
+                          background: '#fef2f2',
+                          border: '1px solid #fecaca',
+                          color: '#991b1b',
+                          fontSize: 12,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {aiSupplierFormError}
+                      </div>
+                    )}
+
+                    <div className="erp-ai-supplier-grid">
+                      <div className="erp-doc-field" style={{ gridColumn: '1 / -1' }}>
+                        <label>Име на доставчика *</label>
+                        <input
+                          value={unknownSupplierDraft.name}
+                          onChange={(e) => {
+                            setAiSupplierFormError(null);
+                            setUnknownSupplierDraft((prev) =>
+                              prev ? { ...prev, name: e.target.value } : prev
+                            );
+                          }}
+                          placeholder="Напр. „ТОПЛИВО“ АД"
+                        />
+                      </div>
+
+                      <div className="erp-doc-field">
+                        <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                          <span>ЕИК *</span>
+                          {cleanEik.length > 0 && (
+                            <span
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                color:
+                                  liveCheck.eikChecksumValid && !liveCheck.duplicateSupplier
+                                    ? '#15803d'
+                                    : '#b45309',
+                              }}
+                            >
+                              {liveCheck.eikChecksumValid && !liveCheck.duplicateSupplier
+                                ? '✓ Валиден ЕИК'
+                                : 'Проверете ЕИК'}
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          value={unknownSupplierDraft.eik}
+                          onChange={(e) => {
+                            const nextRawEik = e.target.value;
+                            const nextDigits = normalizeEikDigits(nextRawEik);
+                            setAiSupplierFormError(null);
+                            setUnknownSupplierDraft((prev) => {
+                              if (!prev) return prev;
+                              const prevDefaultVat = prev.eik ? `BG${normalizeEikDigits(prev.eik)}` : '';
+                              const shouldSyncVat =
+                                !prev.vatNumber || prev.vatNumber.trim().toUpperCase() === prevDefaultVat;
+                              return {
+                                ...prev,
+                                eik: nextRawEik,
+                                vatNumber: shouldSyncVat
+                                  ? nextDigits
+                                    ? `BG${nextDigits}`
+                                    : ''
+                                  : prev.vatNumber,
+                              };
+                            });
+                          }}
+                          placeholder="Напр. 831924394"
+                          style={{ fontFamily: 'monospace', fontWeight: 700 }}
+                        />
+                      </div>
+
+                      <div className="erp-doc-field">
+                        <label>ИД № по ЗДДС</label>
+                        <input
+                          value={unknownSupplierDraft.vatNumber || ''}
+                          onChange={(e) => {
+                            setAiSupplierFormError(null);
+                            setUnknownSupplierDraft((prev) =>
+                              prev ? { ...prev, vatNumber: e.target.value } : prev
+                            );
+                          }}
+                          placeholder={cleanEik ? `BG${cleanEik}` : 'BG...'}
+                          style={{ fontFamily: 'monospace', fontWeight: 600 }}
+                        />
+                      </div>
+
+                      <div className="erp-doc-field">
+                        <label>Адрес по регистрация</label>
+                        <input
+                          value={unknownSupplierDraft.registeredAddress || ''}
+                          onChange={(e) =>
+                            setUnknownSupplierDraft((prev) =>
+                              prev ? { ...prev, registeredAddress: e.target.value } : prev
+                            )
+                          }
+                          placeholder="гр. София, ул. ..."
+                        />
+                      </div>
+
+                      <div className="erp-doc-field">
+                        <label>МОЛ</label>
+                        <input
+                          value={unknownSupplierDraft.molName || ''}
+                          onChange={(e) =>
+                            setUnknownSupplierDraft((prev) =>
+                              prev ? { ...prev, molName: e.target.value } : prev
+                            )
+                          }
+                          placeholder="Име на управител / МОЛ"
+                        />
+                      </div>
+
+                      <div className="erp-doc-field">
+                        <label>Телефон</label>
+                        <input
+                          value={unknownSupplierDraft.phone || ''}
+                          onChange={(e) =>
+                            setUnknownSupplierDraft((prev) =>
+                              prev ? { ...prev, phone: e.target.value } : prev
+                            )
+                          }
+                          placeholder="+359 ..."
+                        />
+                      </div>
+
+                      <div className="erp-doc-field">
+                        <label>Имейл</label>
+                        <input
+                          value={unknownSupplierDraft.email || ''}
+                          onChange={(e) =>
+                            setUnknownSupplierDraft((prev) =>
+                              prev ? { ...prev, email: e.target.value } : prev
+                            )
+                          }
+                          placeholder="sales@..."
+                        />
+                      </div>
+
+                      <div className="erp-doc-field">
+                        <label>Банка</label>
+                        <input
+                          value={unknownSupplierDraft.bankName || ''}
+                          onChange={(e) =>
+                            setUnknownSupplierDraft((prev) =>
+                              prev ? { ...prev, bankName: e.target.value } : prev
+                            )
+                          }
+                          placeholder="Обслужваща банка"
+                        />
+                      </div>
+
+                      <div className="erp-doc-field">
+                        <label>IBAN</label>
+                        <input
+                          value={unknownSupplierDraft.iban || ''}
+                          onChange={(e) =>
+                            setUnknownSupplierDraft((prev) =>
+                              prev ? { ...prev, iban: e.target.value } : prev
+                            )
+                          }
+                          placeholder="BG..."
+                          style={{ fontFamily: 'monospace', fontWeight: 600 }}
+                        />
+                      </div>
+                    </div>
+
+                    {checksumOnlyIssue && (
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 7,
+                          fontSize: 11.8,
+                          color: '#92400e',
+                          background: '#fffbeb',
+                          border: '1px solid #fde68a',
+                          borderRadius: 6,
+                          padding: '6px 9px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={aiSupplierAllowChecksumOverride}
+                          onChange={(e) => {
+                            setAiSupplierAllowChecksumOverride(e.target.checked);
+                            if (e.target.checked) setAiSupplierFormError(null);
+                          }}
+                        />
+                        <span>
+                          Контролната цифра на ЕИК не е стандартна - потвърждавам записа след проверка с документа
+                        </span>
+                      </label>
+                    )}
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        paddingTop: 6,
+                        borderTop: '1px solid #e2e8f0',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={busy}
+                        onClick={() => {
+                          setAiSupplierModalOpen(false);
+                          setAiSupplierFormError(null);
+                        }}
+                      >
+                        Откажи (ще избера ръчно)
+                      </button>
+                      <button
+                        type="button"
+                        className="erp-doc-btn-primary"
+                        disabled={busy || Boolean(liveCheck.duplicateSupplier)}
+                        onClick={() => void handleConfirmCreateSupplierFromModal()}
+                      >
+                        ✓ Потвърди и създай доставчика
+                      </button>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
       )}
 
       {/* SMALL FINAL CONFIRMATION MODAL ONLY (Summary, Total, PIN/Signature or Soft override) */}

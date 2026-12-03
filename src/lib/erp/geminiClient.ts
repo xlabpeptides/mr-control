@@ -1,6 +1,10 @@
-import type { ErpMaterial, ErpSupplier, KssMappingKind } from './types';
+import type { ErpCompanyProfile, ErpMaterial, ErpSupplier, KssMappingKind } from './types';
 import { resolveAiBriefingTargetTab, type ErpValidSubTabId } from './routing';
 import { parseDateBgToIso } from './invoiceAiMapper';
+import {
+  extractSupplierRequisitesFromText,
+  isBuyerOwnCompanyIdentity,
+} from './supplierExtractor';
 
 export const BGN_TO_EUR_RATE = 1.95583;
 export const AI_CONFIDENCE_THRESHOLD = 92;
@@ -555,6 +559,7 @@ export async function aiAnalyzeInvoiceOrReceipt(opts: {
   textHint?: string;
   materials: ErpMaterial[];
   suppliers: ErpSupplier[];
+  companyProfile?: Partial<ErpCompanyProfile>;
   fetchImpl?: typeof fetch;
 }): Promise<AiInvoiceParseResult> {
   const catalogSummary = opts.materials
@@ -568,19 +573,22 @@ export async function aiAnalyzeInvoiceOrReceipt(opts: {
     .map((s) => `${s.name} (ЕИК ${s.eik})`)
     .join(', ');
 
+  const buyerNameLabel = opts.companyProfile?.legalName || '„АРТЕКС ИНЖЕНЕРИНГ“ АД';
+  const buyerEikLabel = opts.companyProfile?.eik || '121011576';
+
   const prompt = `Ти си експертен счетоводен и строителен AI анализатор за ARTEKS ERP (България).
 Разчети ВСИЧКИ СТРАНИЦИ на прикачения документ (входяща фактура или стокова разписка, вкл. многостранични PDF фактури с 20+ или 50+ позиции) и върни САМО валиден JSON обект със следната структура:
 {
-  "supplierName": "Точно име на доставчика/издателя на фактурата (НЕ на получателя Артекс!)",
-  "supplierEik": "ЕИК на доставчика (само цифри, без интервали)",
-  "supplierVatNumber": "ДДС номер на доставчика по ЗДДС (напр. BG831924394), ако има",
-  "supplierAddress": "Адрес на управление на доставчика от фактурата, ако има",
-  "supplierMol": "МОЛ / съставител на доставчика, ако има",
-  "supplierPhone": "Телефон на доставчика, ако има",
-  "supplierEmail": "Имейл на доставчика, ако има",
-  "supplierBankName": "Банка на доставчика, ако има",
-  "supplierIban": "IBAN на доставчика, ако има",
-  "supplierBic": "BIC на банката на доставчика, ако има",
+  "supplierName": "Точно име на ДОСТАВЧИКА / ИЗДАТЕЛЯ на фактурата (НИКОГА на ПОЛУЧАТЕЛЯ ${buyerNameLabel}!)",
+  "supplierEik": "ЕИК на ДОСТАВЧИКА (само 9 или 13 цифри, без интервали; НИКОГА ЕИК ${buyerEikLabel} на получателя!)",
+  "supplierVatNumber": "ИД № по ЗДДС на ДОСТАВЧИКА (напр. BG831924394), ако има",
+  "supplierAddress": "Адрес по регистрация / управление на ДОСТАВЧИКА от фактурата, ако има",
+  "supplierMol": "МОЛ / управител на ДОСТАВЧИКА от блока Доставчик, ако има",
+  "supplierPhone": "Телефон на ДОСТАВЧИКА, ако има",
+  "supplierEmail": "Имейл на ДОСТАВЧИКА, ако има",
+  "supplierBankName": "Банка на ДОСТАВЧИКА (вкл. от банковото каре в долната част на фактурата), ако има",
+  "supplierIban": "IBAN на ДОСТАВЧИКА без интервали (вкл. от банковото каре за плащане), ако има",
+  "supplierBic": "BIC на банката на ДОСТАВЧИКА, ако има",
   "explicitOrderNumber": "Попълни САМО ако в документа изрично е вписан номер на наша поръчка (напр. ПОР-...), иначе празен низ \"\"",
   "documentNumber": "Номер на фактурата/разписката със запазени водещи нули (НИКОГА не слагай ЕИК/БУЛСТАТ за номер на документ!)",
   "documentDate": "Дата на документа във формат YYYY-MM-DD",
@@ -606,7 +614,8 @@ export async function aiAnalyzeInvoiceOrReceipt(opts: {
     }
   ]
 }
-Познати доставчици в справочника: ${supplierSummary || 'няма'} (ако доставчикът от фактурата НЕ е сред тях, върни реалното му име и ЕИК от документа!).
+КРИТИЧНО ЗА ДОСТАВЧИКА СРЕЩУ ПОЛУЧАТЕЛЯ: В българските фактури вляво често стои ПОЛУЧАТЕЛ (${buyerNameLabel}, ЕИК ${buyerEikLabel}), а вдясно стои ДОСТАВЧИК (издателят на фактурата). Извлечи ВСИЧКИ реквизити (име, ЕИК, ИД № по ЗДДС, адрес, МОЛ, телефон, имейл, банка и IBAN) ЕДИНСТВЕНО от блока ДОСТАВЧИК и неговата банкова сметка!
+Познати доставчици в справочника: ${supplierSummary || 'няма'} (ако доставчикът от фактурата НЕ е сред тях, върни реалното му име и всички негови реквизити от документа!).
 Номенклатура (ориентир — спазвай ТОЧНО кодовете ARM-0001.. само ако съответстват, без да преименуваш чужди артикули или транспортни услуги):
 ${catalogSummary}
 ${opts.fileName ? `Име на файла: ${opts.fileName}` : ''}
@@ -709,11 +718,45 @@ ${opts.textHint ? `Допълнителен текст/контекст: ${opts.
     Math.max(10, Math.round(Number(raw.confidencePct ?? avgItemConf)))
   );
 
-  const cleanEikDigits = (raw.supplierEik || '').replace(/\D/g, '');
+  const hintSupplier = opts.textHint
+    ? extractSupplierRequisitesFromText(opts.textHint, [], opts.companyProfile)
+    : {};
+
+  const rawReturnedBuyer = isBuyerOwnCompanyIdentity(
+    {
+      name: raw.supplierName,
+      eik: raw.supplierEik,
+      vatNumber: raw.supplierVatNumber,
+      iban: raw.supplierIban,
+    },
+    opts.companyProfile
+  );
+
+  const safeSupName = (
+    !rawReturnedBuyer && raw.supplierName ? String(raw.supplierName).trim() : hintSupplier.supplierName || ''
+  ).trim();
+  const safeSupEikRaw =
+    !rawReturnedBuyer && raw.supplierEik ? String(raw.supplierEik).trim() : hintSupplier.supplierEik;
+  const cleanEikDigits = (safeSupEikRaw || '').replace(/^BG\s*/i, '').replace(/\D/g, '');
+  const safeVatRaw =
+    !rawReturnedBuyer && raw.supplierVatNumber
+      ? String(raw.supplierVatNumber).replace(/\s+/g, '').toUpperCase()
+      : hintSupplier.supplierVatNumber || (cleanEikDigits ? `BG${cleanEikDigits}` : undefined);
+  const safeIbanRaw =
+    !rawReturnedBuyer && raw.supplierIban
+      ? String(raw.supplierIban).replace(/\s+/g, '').toUpperCase()
+      : hintSupplier.supplierIban;
+  const safeBicRaw =
+    !rawReturnedBuyer && raw.supplierBic
+      ? String(raw.supplierBic).replace(/\s+/g, '').toUpperCase()
+      : hintSupplier.supplierBic;
+
+  const buyerEikDigits = (opts.companyProfile?.eik || '121011576').replace(/\D/g, '');
   const rawDocNum = raw.documentNumber ? String(raw.documentNumber).trim() : undefined;
   const safeDocNum =
     rawDocNum &&
     (!cleanEikDigits || rawDocNum.replace(/\D/g, '') !== cleanEikDigits) &&
+    rawDocNum.replace(/\D/g, '') !== buyerEikDigits &&
     !/^(?:BG)?\d{9}$/i.test(rawDocNum)
       ? rawDocNum
       : undefined;
@@ -730,16 +773,26 @@ ${opts.textHint ? `Допълнителен текст/контекст: ${opts.
   };
 
   return {
-    supplierName: String(raw.supplierName || '').trim(),
-    supplierEik: raw.supplierEik ? String(raw.supplierEik).trim() : undefined,
-    supplierVatNumber: raw.supplierVatNumber ? String(raw.supplierVatNumber).trim() : undefined,
-    supplierAddress: raw.supplierAddress ? String(raw.supplierAddress).trim() : undefined,
-    supplierMol: raw.supplierMol ? String(raw.supplierMol).trim() : undefined,
-    supplierPhone: raw.supplierPhone ? String(raw.supplierPhone).trim() : undefined,
-    supplierEmail: raw.supplierEmail ? String(raw.supplierEmail).trim() : undefined,
-    supplierBankName: raw.supplierBankName ? String(raw.supplierBankName).trim() : undefined,
-    supplierIban: raw.supplierIban ? String(raw.supplierIban).trim() : undefined,
-    supplierBic: raw.supplierBic ? String(raw.supplierBic).trim() : undefined,
+    supplierName: safeSupName,
+    supplierEik: safeSupEikRaw || undefined,
+    supplierVatNumber: safeVatRaw || undefined,
+    supplierAddress:
+      (!rawReturnedBuyer && raw.supplierAddress ? String(raw.supplierAddress).trim() : undefined) ||
+      hintSupplier.supplierAddress,
+    supplierMol:
+      (!rawReturnedBuyer && raw.supplierMol ? String(raw.supplierMol).trim() : undefined) ||
+      hintSupplier.supplierMol,
+    supplierPhone:
+      (!rawReturnedBuyer && raw.supplierPhone ? String(raw.supplierPhone).trim() : undefined) ||
+      hintSupplier.supplierPhone,
+    supplierEmail:
+      (!rawReturnedBuyer && raw.supplierEmail ? String(raw.supplierEmail).trim() : undefined) ||
+      hintSupplier.supplierEmail,
+    supplierBankName:
+      (!rawReturnedBuyer && raw.supplierBankName ? String(raw.supplierBankName).trim() : undefined) ||
+      hintSupplier.supplierBankName,
+    supplierIban: safeIbanRaw || undefined,
+    supplierBic: safeBicRaw || undefined,
     explicitOrderNumber: raw.explicitOrderNumber ? String(raw.explicitOrderNumber).trim() : undefined,
     documentNumber: safeDocNum,
     documentDate: normalizedDocDate,

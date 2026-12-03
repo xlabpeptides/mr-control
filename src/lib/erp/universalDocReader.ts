@@ -14,7 +14,9 @@ import * as CFB from 'cfb';
 import { BGN_TO_EUR_RATE } from './geminiClient';
 import type { RawKssInputRow, ScheduleImportRowInput } from './kssMapping';
 import { matchOfferLineToCatalog, normalizeSkuCode } from './offerMatcher';
+import { extractSupplierRequisitesFromText } from './supplierExtractor';
 import type {
+  ErpCompanyProfile,
   ErpKssMappingRule,
   ErpMaterial,
   ErpSite,
@@ -73,6 +75,14 @@ export interface UniversalExtractedMeta {
   validUntil?: string;
   supplierName?: string;
   supplierEik?: string;
+  supplierVatNumber?: string;
+  supplierAddress?: string;
+  supplierMol?: string;
+  supplierPhone?: string;
+  supplierEmail?: string;
+  supplierBankName?: string;
+  supplierIban?: string;
+  supplierBic?: string;
   matchedSupplierId?: string;
   matchedSubcontractorId?: string;
   siteCode?: string;
@@ -119,6 +129,7 @@ export interface UniversalCatalogContext {
   subcontractors?: ErpSubcontractor[];
   sites?: ErpSite[];
   warehouses?: ErpWarehouse[];
+  companyProfile?: Partial<ErpCompanyProfile>;
 }
 
 function round2(n: number): number {
@@ -974,14 +985,34 @@ export function extractBusinessDataFromTableAndText(
   const hasInclVat = /цени\s+с\s+(?:вкл\.?\s*)?ддс|единична\s+цена\s+с\s+ддс/i.test(fullText);
   const priceMode: 'excl_vat' | 'incl_vat' = hasInclVat ? 'incl_vat' : 'excl_vat';
 
-  // Extract EIK / VAT ID FIRST so we never confuse EIK with document number
-  const eikMatch =
-    fullText.match(/(?:еик|булстат|ддс\s*№?|vat|eik)\s*[:.#№-]?\s*((?:BG)?\d{9,13})/i) ||
-    fullText.match(/\b(BG\d{9,10})\b/i);
-  const rawEik = eikMatch ? eikMatch[1].replace(/^BG/i, '').trim() : undefined;
+  // Extract complete supplier requisites strictly isolated from BUYER ("АРТЕКС ИНЖЕНЕРИНГ" АД)
+  const supReq = extractSupplierRequisitesFromText(
+    fullText,
+    allTables,
+    ctx.companyProfile
+  );
 
-  // Extract Document Number safely (ignoring EIK)
-  const docNumber = extractCleanDocumentNumber(fullText, rawEik, fileName);
+  // Fallback EIK only if not already resolved from supplier block (excluding buyer EIK)
+  const fallbackEikMatch = !supReq.supplierEik
+    ? fullText.match(/(?:еик|булстат|ддс\s*№?|vat|eik)\s*[:.#№-]?\s*((?:BG)?\d{9,13})/i) ||
+      fullText.match(/\b(BG\d{9,10})\b/i)
+    : null;
+  const fallbackEikCandidate = fallbackEikMatch
+    ? fallbackEikMatch[1].replace(/^BG/i, '').trim()
+    : undefined;
+  const buyerEikClean = (ctx.companyProfile?.eik || '121011576').replace(/\D/g, '');
+  const rawEik =
+    supReq.supplierEik ||
+    (fallbackEikCandidate && fallbackEikCandidate !== buyerEikClean
+      ? fallbackEikCandidate
+      : undefined);
+
+  // Extract Document Number safely (ignoring both supplier & buyer EIK)
+  const docNumber = extractCleanDocumentNumber(
+    fullText.replace(new RegExp(`\\b(?:BG)?${buyerEikClean}\\b`, 'gi'), ' '),
+    rawEik,
+    fileName
+  );
 
   // Extract Dates
   const dateLabelMatch = fullText.match(
@@ -998,8 +1029,10 @@ export function extractBusinessDataFromTableAndText(
   const validUntil = validMatch ? normalizeDateIso(validMatch[1]) : undefined;
 
   // Match supplier or subcontractor (including Latin transliteration hints in filenames like MetalInvest / MonolitStroy)
-  let matchedSup = rawEik ? suppliers.find((s) => s.eik === rawEik) : undefined;
-  if (!matchedSup) {
+  let matchedSup = rawEik
+    ? suppliers.find((s) => s.eik.replace(/\D/g, '') === rawEik)
+    : undefined;
+  if (!matchedSup && !rawEik) {
     matchedSup = suppliers.find((s) => {
       const sLow = s.name.toLowerCase();
       const sStem = sLow.replace(/\b(?:еоод|оод|ад|еад)\b/gi, '').trim();
@@ -1010,8 +1043,10 @@ export function extractBusinessDataFromTableAndText(
       );
     });
   }
-  let matchedSub = rawEik ? subcontractors.find((s) => s.eik === rawEik) : undefined;
-  if (!matchedSub) {
+  let matchedSub = rawEik
+    ? subcontractors.find((s) => s.eik.replace(/\D/g, '') === rawEik)
+    : undefined;
+  if (!matchedSub && !rawEik) {
     matchedSub = subcontractors.find((s) => {
       const sLow = s.name.toLowerCase();
       const sStem = sLow.replace(/\b(?:еоод|оод|ад|еад)\b/gi, '').trim();
@@ -1023,13 +1058,10 @@ export function extractBusinessDataFromTableAndText(
     });
   }
 
-  const supLineMatch = fullText.match(
-    /(?:доставчик|изпълнител|оферент|фирма|продавач|supplier)\s*[:.-]\s*([^\n\r|;]{3,80})/i
-  );
   const supplierName =
     matchedSup?.name ||
     matchedSub?.name ||
-    (supLineMatch ? supLineMatch[1].trim() : undefined);
+    supReq.supplierName;
   const supplierEik = rawEik || matchedSup?.eik || matchedSub?.eik;
 
   // Match Site & Warehouse (OBJ-003, Авигея, WH-003, etc.)
@@ -1288,6 +1320,37 @@ export function extractBusinessDataFromTableAndText(
       validUntil,
       supplierName,
       supplierEik,
+      supplierVatNumber:
+        matchedSup?.vatNumber ||
+        matchedSub?.vatNumber ||
+        supReq.supplierVatNumber,
+      supplierAddress:
+        matchedSup?.registeredAddress ||
+        matchedSub?.registeredAddress ||
+        supReq.supplierAddress,
+      supplierMol:
+        matchedSup?.molName ||
+        matchedSub?.molName ||
+        supReq.supplierMol,
+      supplierPhone:
+        matchedSup?.phone ||
+        matchedSub?.phone ||
+        supReq.supplierPhone,
+      supplierEmail:
+        matchedSup?.email ||
+        supReq.supplierEmail,
+      supplierBankName:
+        matchedSup?.bankName ||
+        matchedSub?.bankName ||
+        supReq.supplierBankName,
+      supplierIban:
+        matchedSup?.iban ||
+        matchedSub?.iban ||
+        supReq.supplierIban,
+      supplierBic:
+        matchedSup?.bic ||
+        matchedSub?.bic ||
+        supReq.supplierBic,
       matchedSupplierId: matchedSup?.id,
       matchedSubcontractorId: matchedSub?.id,
       siteCode: matchedSite?.code,
