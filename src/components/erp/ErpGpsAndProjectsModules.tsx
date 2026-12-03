@@ -82,6 +82,7 @@ import {
   VipChangeWorkspace,
 } from './ErpProjectWorkspaces';
 import { GeminiAiSettingsPanel } from './ErpAiComponents';
+import { ErpMachineInventoryView } from './ErpMachineInventoryView';
 
 export function GpsModuleView({ subTab }: { subTab: string }) {
   const {
@@ -2218,7 +2219,9 @@ export function AdminAnalyticsScheduleView({
   const [resolvingAlarmId, setResolvingAlarmId] = useState<string | null>(null);
 
   // „Ревизии на обекти“ (adm_inspections) states
-  const [inspSubTab, setInspSubTab] = useState<'registry' | 'prescriptions' | 'analytics'>('registry');
+  const [inspSubTab, setInspSubTab] = useState<
+    'registry' | 'prescriptions' | 'analytics' | 'machines_inventory'
+  >('registry');
   const [inspSiteFilter, setInspSiteFilter] = useState<string>('all');
   const [inspStatusFilter, setInspStatusFilter] = useState<string>('all');
   const [inspSearch, setInspSearch] = useState<string>('');
@@ -3674,7 +3677,9 @@ export function AdminAnalyticsScheduleView({
   } = getPendingApprovalEntities(state, selectedSiteId);
   const filteredInspections = state.inspections.filter((i) => {
     if (subTab === 'adm_abc') return i.kind === 'abc_inventory';
-    if (subTab === 'adm_inspections') return i.kind !== 'abc_inventory';
+    if (subTab === 'adm_inspections') {
+      return i.kind !== 'abc_inventory' && i.kind !== 'machine_inventory';
+    }
     return true;
   });
 
@@ -7504,6 +7509,13 @@ export function AdminAnalyticsScheduleView({
                 >
                   Статистика и анализ
                 </button>
+                <button
+                  type="button"
+                  className={`tab-pill ${inspSubTab === 'machines_inventory' ? 'active' : ''}`}
+                  onClick={() => setInspSubTab('machines_inventory')}
+                >
+                  Инвентаризация (Ревизия на машини)
+                </button>
               </div>
               {can('create_inspection', 10) && !okdModalOpen && (
                 <button
@@ -8217,6 +8229,7 @@ export function AdminAnalyticsScheduleView({
                 </div>
               </div>
             )}
+            {inspSubTab === 'machines_inventory' && <ErpMachineInventoryView />}
           </div>
         );
       })()}

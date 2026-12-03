@@ -4868,3 +4868,329 @@
   color: #0f294a;
   font-variant-numeric: tabular-nums;
 }
+
+/* ============================================================================
+   MOBILE-FIRST ИНВЕНТАРИЗАЦИЯ НА МАШИНИ (ТЕЛЕФОН 375px - 430px)
+   ============================================================================ */
+.arteks-erp-root .mi-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.arteks-erp-root .mi-sticky-bar {
+  position: sticky;
+  top: 52px;
+  z-index: 25;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: 0 6px 18px rgba(15, 41, 74, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.arteks-erp-root .mi-search-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.arteks-erp-root .mi-search-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 15px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #94a3b8;
+  background: #f8fafc;
+}
+.arteks-erp-root .mi-search-input:focus {
+  outline: none;
+  border-color: #0b4f8a;
+  background: #ffffff;
+}
+
+.arteks-erp-root .mi-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f294a;
+}
+
+.arteks-erp-root .mi-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+.arteks-erp-root .mi-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0b4f8a, #16a34a);
+  transition: width 0.2s ease;
+}
+
+.arteks-erp-root .mi-chips-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.arteks-erp-root .mi-chip {
+  min-height: 38px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.arteks-erp-root .mi-chip.active {
+  background: #0b4f8a;
+  border-color: #0b4f8a;
+  color: #ffffff;
+}
+
+.arteks-erp-root .mi-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.arteks-erp-root .mi-card {
+  background: #ffffff;
+  border: 1.5px solid #dbe4ef;
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+}
+.arteks-erp-root .mi-card.is-ok {
+  border-color: #86efac;
+  background: #f7fef9;
+}
+.arteks-erp-root .mi-card.is-diff {
+  border-color: #fca5a5;
+  background: #fff8f8;
+}
+
+.arteks-erp-root .mi-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.arteks-erp-root .mi-code-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #0f294a;
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.arteks-erp-root .mi-machine-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.arteks-erp-root .mi-machine-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: #475569;
+  align-items: center;
+}
+
+.arteks-erp-root .mi-quick-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.arteks-erp-root .mi-touch-btn {
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.arteks-erp-root .mi-touch-btn.is-present-active {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #ffffff;
+}
+.arteks-erp-root .mi-touch-btn.is-missing-active {
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+.arteks-erp-root .mi-touch-btn.is-damaged-active {
+  background: #d97706;
+  border-color: #b45309;
+  color: #ffffff;
+}
+
+.arteks-erp-root .mi-qty-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.arteks-erp-root .mi-stepper-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 18px;
+  font-weight: 800;
+  color: #0f294a;
+  cursor: pointer;
+}
+
+.arteks-erp-root .mi-qty-input {
+  width: 68px;
+  min-height: 44px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 800;
+  border-radius: 10px;
+  border: 1.5px solid #94a3b8;
+  background: #ffffff;
+}
+
+.arteks-erp-root .mi-cond-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.arteks-erp-root .mi-cond-btn {
+  min-height: 40px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #334155;
+  padding: 4px 6px;
+  cursor: pointer;
+  text-align: center;
+}
+.arteks-erp-root .mi-cond-btn.active-ok {
+  background: #dcfce7;
+  border-color: #16a34a;
+  color: #166534;
+}
+.arteks-erp-root .mi-cond-btn.active-damaged {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #92400e;
+}
+.arteks-erp-root .mi-cond-btn.active-missing {
+  background: #fee2e2;
+  border-color: #dc2626;
+  color: #991b1b;
+}
+
+.arteks-erp-root .mi-card-footer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.arteks-erp-root .mi-thumbs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.arteks-erp-root .mi-thumb-wrap {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+}
+.arteks-erp-root .mi-thumb-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  cursor: pointer;
+}
+.arteks-erp-root .mi-thumb-del {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(15, 23, 42, 0.78);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.arteks-erp-root .mi-bottom-bar {
+  position: sticky;
+  bottom: 10px;
+  z-index: 20;
+  background: #0f294a;
+  color: #ffffff;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-shadow: 0 8px 24px rgba(15, 41, 74, 0.25);
+}
+
+@media (max-width: 600px) {
+  .arteks-erp-root .mi-sticky-bar {
+    top: 4px;
+    padding: 8px 10px;
+  }
+  .arteks-erp-root .mi-bottom-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

@@ -137,3 +137,20 @@ export async function compressImageFileToDataUrl(
     img.src = rawDataUrl;
   });
 }
+
+/** Преобразува компресиран dataUrl в File за качване във Firebase Storage */
+export function dataUrlToJpegFile(dataUrl: string, originalFileName = 'photo.jpg'): File {
+  const safeBase = (originalFileName || 'photo').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_') || 'photo';
+  const fileName = `${safeBase}.jpg`;
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) {
+    return new File([dataUrl], fileName, { type: 'image/jpeg' });
+  }
+  const base64 = dataUrl.slice(commaIdx + 1);
+  const binStr = typeof atob === 'function' ? atob(base64) : Buffer.from(base64, 'base64').toString('binary');
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i += 1) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return new File([bytes], fileName, { type: 'image/jpeg' });
+}

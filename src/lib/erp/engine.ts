@@ -40,6 +40,11 @@ import {
   resolveEffectiveRole,
 } from './rbac';
 import { guessOpeningStockCategory, type OpeningStockItem } from './openingStockImport';
+import {
+  mapVitaniaMachineDmaCategory,
+  VITANIA_MACHINES_95,
+  type VitaniaMachineRow,
+} from './vitaniaMachinesImport';
 import type { ErpCollectionName, ErpRepository, ErpTx } from './repository';
 import { buildDemoSeedState } from './seed';
 import {
@@ -8873,6 +8878,388 @@ export class ErpEngine {
         afterSummary: `status=${targetStatus}${input.resolutionNote ? `, note=${input.resolutionNote.trim()}` : ''}`,
       });
       return next;
+    });
+  }
+
+  /**
+   * Почиства тестовите машини/наличности САМО за обект „Витания“ и импортира
+   * точния списък от машини с валиден инвентарен код (по подразбиране 95 позиции).
+   * Данните за „Авигея“ и всички други обекти остават напълно недокоснати.
+   */
+  async importVitaniaMachinesInventory(
+    ctx: ActorContext,
+    input?: {
+      rows?: VitaniaMachineRow[];
+      sourceFileName?: string;
+    }
+  ): Promise<{
+    siteId: string;
+    siteName: string;
+    count: number;
+    totalQty: number;
+    archivedOldDma: number;
+    zeroedWarehouseBalances: number;
+  }> {
+    const effective = assertAuthorized(ctx, 'create_inspection', 10);
+    const rawRows = input?.rows?.length ? input.rows : VITANIA_MACHINES_95;
+    const validRows = rawRows.filter(
+      (r) =>
+        r &&
+        r.code?.trim() &&
+        !/^(?:без\s*код|-|—)$/i.test(r.code.trim()) &&
+        !/(?:машина\s+за\s+чембероване|стойка\s+за\s+чемберлента)/i.test(r.name || '') &&
+        Number(r.expectedQty) > 0
+    );
+    if (!validRows.length) {
+      throw new ValidationError('Няма валидни машини с инвентарен код за импорт.');
+    }
+
+    const [sites, warehouses, dmaAssets, inventory] = await Promise.all([
+      this.repo.listAll<ErpSite>('erp_sites'),
+      this.repo.listAll<ErpWarehouse>('erp_warehouses'),
+      this.repo.listAll<ErpDmaAsset>('erp_dma'),
+      this.repo.listAll<ErpInventoryBalance>('erp_inventory'),
+    ]);
+
+    const vitaniaSite =
+      sites.find((s) => s.id === 'SITE-AV03') ||
+      sites.find((s) => s.name.trim().toLowerCase() === 'витания');
+    if (!vitaniaSite) {
+      throw new NotFoundError('Обект „Витания“ не е намерен.');
+    }
+    const vitaniaWh =
+      warehouses.find((w) => w.siteId === vitaniaSite.id) ||
+      warehouses.find((w) => w.id === 'WH-004');
+    const whId = vitaniaWh?.id;
+    const ts = nowIso();
+    const today = ts.slice(0, 10);
+
+    const oldVitaniaDma = dmaAssets.filter(
+      (d) => !d.archived && (d.siteId === vitaniaSite.id || (whId && d.warehouseId === whId))
+    );
+    const oldVitaniaBalances = whId
+      ? inventory.filter((b) => b.warehouseId === whId && (b.qty || 0) !== 0)
+      : [];
+
+    return this.runOriginTx(ctx, async (tx) => {
+      let archivedOldDma = 0;
+      for (const old of oldVitaniaDma) {
+        tx.set('erp_dma', old.id, { ...old, archived: true });
+        archivedOldDma += 1;
+      }
+
+      let zeroedWarehouseBalances = 0;
+      for (const bal of oldVitaniaBalances) {
+        tx.set('erp_inventory', bal.id, {
+          ...bal,
+          qty: 0,
+          reservedQty: 0,
+          totalValueEur: 0,
+          lastMovementAt: ts,
+        });
+        zeroedWarehouseBalances += 1;
+      }
+
+      let totalQty = 0;
+      validRows.forEach((row, idx) => {
+        const cleanCode = row.code.trim();
+        const safeIdSlug = cleanCode.replace(/[^a-zA-Z0-9а-яА-Я_-]/g, '_');
+        const id = `DMA-VIT-${String(idx + 1).padStart(3, '0')}-${safeIdSlug}`;
+        const qty = Number(row.expectedQty) || 1;
+        totalQty += qty;
+
+        const dma: ErpDmaAsset = {
+          id,
+          inventoryNo: cleanCode,
+          name: row.name.trim(),
+          category: mapVitaniaMachineDmaCategory(row.category),
+          equipmentCategory: row.category.trim(),
+          unit: row.unit.trim() || 'бр.',
+          expectedQty: qty,
+          manufacturer: '',
+          model: '',
+          serialNumber: cleanCode,
+          acquiredAt: today,
+          supplierId: 'SUP-0001',
+          priceEur: 0,
+          warrantyUntil: today,
+          locationType: 'site',
+          warehouseId: whId,
+          siteId: vitaniaSite.id,
+          siteName: vitaniaSite.name,
+          responsiblePerson: vitaniaSite.technicalManager || 'Отговорник обект',
+          status: 'in_use',
+          qrCode: cleanCode,
+          nfcId: `NFC-${cleanCode}`,
+          hasGpsTracker: false,
+          hoursWorked: 0,
+          utilizationPct: 0,
+          nextServiceDate: today,
+          serviceHistory: [],
+          movementHistory: [
+            {
+              date: today,
+              from: 'Склад',
+              to: vitaniaSite.name,
+              actor: ctx.actorName,
+              note: `Импорт за ревизия (${input?.sourceFileName || 'Машини_Ревизия_95бр.xlsx'})`,
+            },
+          ],
+          archived: false,
+          recordOrigin: 'live',
+        };
+        tx.set('erp_dma', dma.id, dma);
+      });
+
+      this.pushAudit(tx, ctx, effective, {
+        action: 'VITANIA_MACHINES_IMPORT',
+        module: 10,
+        entityType: 'site',
+        entityId: vitaniaSite.id,
+        entityLabel: `${vitaniaSite.code} · ${vitaniaSite.name}`,
+        siteId: vitaniaSite.id,
+        beforeSummary: `архивирани стари ДМА=${archivedOldDma}, занулени салда=${zeroedWarehouseBalances}`,
+        afterSummary: `активни машини=${validRows.length}, общо к-во=${totalQty} бр.`,
+      });
+
+      return {
+        siteId: vitaniaSite.id,
+        siteName: vitaniaSite.name,
+        count: validRows.length,
+        totalQty,
+        archivedOldDma,
+        zeroedWarehouseBalances,
+      };
+    });
+  }
+
+  /** Стартира нова инвентаризация на машини със snapshot на системните наличности за обекта */
+  async startMachineInventory(
+    ctx: ActorContext,
+    input: { siteId: string }
+  ): Promise<ErpInspection> {
+    const effective = assertAuthorized(ctx, 'create_inspection', 10);
+    const [sites, dmaAssets] = await Promise.all([
+      this.repo.listAll<ErpSite>('erp_sites'),
+      this.repo.listAll<ErpDmaAsset>('erp_dma'),
+    ]);
+    const site = sites.find((s) => s.id === input.siteId);
+    if (!site) throw new NotFoundError('Избраният обект не е намерен.');
+
+    const siteMachines = dmaAssets
+      .filter((d) => !d.archived && d.siteId === site.id)
+      .sort((a, b) => a.inventoryNo.localeCompare(b.inventoryNo, 'bg', { numeric: true }));
+
+    if (siteMachines.length === 0) {
+      throw new ValidationError(`На обект „${site.name}“ няма заведени активни машини за инвентаризация.`);
+    }
+
+    return this.runOriginTx(ctx, async (tx) => {
+      const code = await this.nextDocCode(tx, 'ИНСП');
+      const items: ErpInspectionItem[] = siteMachines.map((m, idx) => {
+        const expected = Number(m.expectedQty ?? 1);
+        return {
+          id: m.id,
+          itemId: m.id,
+          sectionCode: String(idx + 1),
+          sectionTitle: m.equipmentCategory || 'Машини и инструменти',
+          section: m.equipmentCategory || 'Машини и инструменти',
+          label: m.name,
+          inventoryCode: m.inventoryNo,
+          machineCategory: m.equipmentCategory || 'Машини и инструменти',
+          unit: m.unit || 'бр.',
+          expectedQty: expected,
+          countedQty: undefined,
+          machineCondition: undefined,
+          passed: false,
+          photos: [],
+        };
+      });
+
+      const insp: ErpInspection = {
+        id: uid('MINV'),
+        code,
+        kind: 'machine_inventory',
+        siteId: site.id,
+        siteName: site.name,
+        inspectorName: ctx.actorName,
+        scorePct: 0,
+        riskPct: 100,
+        findingsCount: items.length,
+        items,
+        status: 'draft',
+        recountRound: 1,
+        createdAt: nowIso(),
+      };
+      tx.set('erp_inspections', insp.id, insp);
+
+      this.pushAudit(tx, ctx, effective, {
+        action: 'MACHINE_INVENTORY_START',
+        module: 10,
+        entityType: 'inspection',
+        entityId: insp.id,
+        entityLabel: insp.code,
+        siteId: site.id,
+        beforeSummary: 'нова инвентаризация на машини',
+        afterSummary: `обект=${site.name}, позиции=${items.length}`,
+      });
+      return insp;
+    });
+  }
+
+  /** Автозапис на прогреса при инвентаризация на машини (чернова или доброяване) */
+  async saveMachineInventoryProgress(
+    ctx: ActorContext,
+    input: {
+      inspectionId: string;
+      items: ErpInspectionItem[];
+    }
+  ): Promise<ErpInspection> {
+    assertAuthorized(ctx, 'create_inspection', 10);
+    return this.runOriginTx(ctx, async (tx) => {
+      const existing = await tx.get<ErpInspection>('erp_inspections', input.inspectionId);
+      if (!existing) throw new NotFoundError('Ревизията не е намерена.');
+      if (existing.status === 'completed') {
+        throw new ValidationError('Ревизията вече е финализирана и заключена.');
+      }
+
+      const normalized = input.items.map((it) => {
+        const expected = Number(it.expectedQty ?? 1);
+        const counted = it.countedQty;
+        const isChecked = counted !== undefined && counted !== null && Number.isFinite(Number(counted));
+        const matchesQty = isChecked && Number(counted) === expected;
+        const cond = it.machineCondition;
+        const passed = Boolean(isChecked && matchesQty && cond !== 'damaged' && cond !== 'missing');
+        return {
+          ...it,
+          passed,
+          result: (isChecked ? (passed ? 'ok' : 'violation') : 'na') as 'ok' | 'violation' | 'na',
+        };
+      });
+
+      const checkedCount = normalized.filter((x) => x.countedQty !== undefined).length;
+      const matchedCount = normalized.filter((x) => x.passed).length;
+      const denom = normalized.length || 1;
+      const scorePct = Math.round((matchedCount / denom) * 100);
+      const findingsCount = normalized.filter((x) => !x.passed).length;
+
+      const updated: ErpInspection = {
+        ...existing,
+        items: normalized,
+        scorePct,
+        riskPct: Math.max(0, 100 - scorePct),
+        findingsCount: checkedCount === 0 ? normalized.length : findingsCount,
+      };
+      tx.set('erp_inspections', updated.id, updated);
+      return updated;
+    });
+  }
+
+  /** Превключва ревизията в режим „Доброяване“ (повторна проверка само на разминаванията) */
+  async startMachineInventoryRecount(
+    ctx: ActorContext,
+    input: { inspectionId: string }
+  ): Promise<ErpInspection> {
+    const effective = assertAuthorized(ctx, 'create_inspection', 10);
+    return this.runOriginTx(ctx, async (tx) => {
+      const existing = await tx.get<ErpInspection>('erp_inspections', input.inspectionId);
+      if (!existing) throw new NotFoundError('Ревизията не е намерена.');
+      if (existing.status === 'completed') {
+        throw new ValidationError('Финализирана ревизия не може да влиза в доброяване.');
+      }
+
+      const discrepancies = existing.items.filter(
+        (it) =>
+          it.countedQty === undefined ||
+          Number(it.countedQty) !== Number(it.expectedQty ?? 1) ||
+          it.machineCondition === 'damaged' ||
+          it.machineCondition === 'missing'
+      );
+      if (discrepancies.length === 0) {
+        throw new ValidationError('Няма позиции с разминаване или непреброени машини за доброяване.');
+      }
+
+      const nextRound = (existing.recountRound || 1) + 1;
+      const itemsWithHistory = existing.items.map((it) => ({
+        ...it,
+        round1Qty: it.round1Qty !== undefined ? it.round1Qty : it.countedQty,
+      }));
+
+      const updated: ErpInspection = {
+        ...existing,
+        status: 'recount',
+        recountRound: nextRound,
+        items: itemsWithHistory,
+      };
+      tx.set('erp_inspections', updated.id, updated);
+
+      this.pushAudit(tx, ctx, effective, {
+        action: 'MACHINE_INVENTORY_RECOUNT_START',
+        module: 10,
+        entityType: 'inspection',
+        entityId: updated.id,
+        entityLabel: updated.code,
+        siteId: updated.siteId,
+        beforeSummary: `кръг=${existing.recountRound || 1}`,
+        afterSummary: `кръг=${nextRound}, позиции за доброяване=${discrepancies.length}`,
+      });
+      return updated;
+    });
+  }
+
+  /** Заключва ревизията на машини като приключена и я вписва в одитния лог */
+  async finalizeMachineInventory(
+    ctx: ActorContext,
+    input: { inspectionId: string }
+  ): Promise<ErpInspection> {
+    const effective = assertAuthorized(ctx, 'create_inspection', 10);
+    return this.runOriginTx(ctx, async (tx) => {
+      const existing = await tx.get<ErpInspection>('erp_inspections', input.inspectionId);
+      if (!existing) throw new NotFoundError('Ревизията не е намерена.');
+      if (existing.status === 'completed') {
+        return existing;
+      }
+
+      const ts = nowIso();
+      const normalized = existing.items.map((it) => {
+        const expected = Number(it.expectedQty ?? 1);
+        const isChecked = it.countedQty !== undefined && Number.isFinite(Number(it.countedQty));
+        const matches = isChecked && Number(it.countedQty) === expected;
+        const ok = Boolean(matches && it.machineCondition !== 'damaged' && it.machineCondition !== 'missing');
+        return {
+          ...it,
+          passed: ok,
+          result: (ok ? 'ok' : 'violation') as 'ok' | 'violation',
+        };
+      });
+
+      const matched = normalized.filter((x) => x.passed).length;
+      const discrepancies = normalized.filter((x) => !x.passed).length;
+      const scorePct = Math.round((matched / (normalized.length || 1)) * 100);
+
+      const finalized: ErpInspection = {
+        ...existing,
+        items: normalized,
+        status: 'completed',
+        scorePct,
+        riskPct: Math.max(0, 100 - scorePct),
+        findingsCount: discrepancies,
+        completedAt: ts,
+        completedBy: ctx.actorName,
+      };
+      tx.set('erp_inspections', finalized.id, finalized);
+
+      this.pushAudit(tx, ctx, effective, {
+        action: 'MACHINE_INVENTORY_COMPLETED',
+        module: 10,
+        entityType: 'inspection',
+        entityId: finalized.id,
+        entityLabel: finalized.code,
+        siteId: finalized.siteId,
+        beforeSummary: `статус=${existing.status}, кръг=${existing.recountRound || 1}`,
+        afterSummary: `приключена, съвпадащи=${matched}/${normalized.length}, разминавания=${discrepancies}`,
+      });
+      return finalized;
     });
   }
 

@@ -564,6 +564,10 @@ export interface ErpDmaAsset {
   locationType: 'warehouse' | 'site';
   warehouseId?: string;
   siteId?: string;
+  siteName?: string;
+  equipmentCategory?: string;
+  unit?: string;
+  expectedQty?: number;
   brigadeId?: string;
   responsiblePerson: string;
   status: 'in_use' | 'free' | 'service' | 'damaged';
@@ -1572,8 +1576,25 @@ export interface ErpInspectionItem {
   result?: InspectionItemResult;
   checkState?: InspectionItemResult;
   materialId?: string;
+  inventoryCode?: string;
+  machineCategory?: string;
+  unit?: string;
   expectedQty?: number;
   countedQty?: number;
+  machineCondition?: 'ok' | 'damaged' | 'missing';
+  round1Qty?: number;
+  round2Qty?: number;
+  recountRound?: number;
+  recountedAt?: string;
+  recountedBy?: string;
+  photos?: Array<{
+    id: string;
+    url: string;
+    storagePath?: string;
+    name?: string;
+    uploadedAt: string;
+    round?: number;
+  }>;
   passed: boolean;
   severity?: 'critical' | 'medium';
   note?: string;
@@ -1597,8 +1618,9 @@ export interface ErpInspectionItem {
 export interface ErpInspection {
   id: string;
   code: string;
-  kind: 'okd_inspection' | 'abc_inventory' | 'surprise_audit';
+  kind: 'okd_inspection' | 'abc_inventory' | 'surprise_audit' | 'machine_inventory';
   siteId: string;
+  siteName?: string;
   levelLabel?: string;
   warehouseId?: string;
   abcClass?: 'A' | 'B' | 'C';
@@ -1607,7 +1629,10 @@ export interface ErpInspection {
   riskPct?: number;
   findingsCount: number;
   items: ErpInspectionItem[];
-  status: 'open' | 'completed' | 'discrepancy_found';
+  status: 'open' | 'completed' | 'discrepancy_found' | 'draft' | 'recount';
+  recountRound?: number;
+  completedAt?: string;
+  completedBy?: string;
   createdAt: string;
   recordOrigin?: RecordOrigin;
 }
