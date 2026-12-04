@@ -2180,7 +2180,7 @@ export function AdminAnalyticsScheduleView({
   mode: 'admin' | 'analytics' | 'schedule';
   subTab: string;
 }) {
-  const { state, actorCtx, selectedSiteId, can, canSeePrices, effectiveRole, lockedSiteId, busy, runMutation, showToast, setDrawer, navigateByTarget } = useErp();
+  const { state, actorCtx, selectedSiteId, can, canSeePrices, effectiveRole, lockedSiteId, busy, runMutation, showToast, setDrawer, navigateByTarget, pendingMachineAuditNav } = useErp();
   const isOwnerUser = isErpOwnerActor(actorCtx);
   const siteScopeId = lockedSiteId || (selectedSiteId === 'WH-CS' ? 'all' : selectedSiteId);
 
@@ -2222,7 +2222,13 @@ export function AdminAnalyticsScheduleView({
   const [abcSubTab, setAbcSubTab] = useState<'machines' | 'abc'>('machines');
   const [inspSubTab, setInspSubTab] = useState<
     'registry' | 'prescriptions' | 'analytics' | 'machines_inventory'
-  >('registry');
+  >(() => (pendingMachineAuditNav ? 'machines_inventory' : 'registry'));
+
+  React.useEffect(() => {
+    if (pendingMachineAuditNav && inspSubTab !== 'machines_inventory') {
+      setInspSubTab('machines_inventory');
+    }
+  }, [pendingMachineAuditNav, inspSubTab]);
   const [inspSiteFilter, setInspSiteFilter] = useState<string>('all');
   const [inspStatusFilter, setInspStatusFilter] = useState<string>('all');
   const [inspSearch, setInspSearch] = useState<string>('');
@@ -3737,7 +3743,7 @@ export function AdminAnalyticsScheduleView({
           )}
           {can('create_inspection', 10) && (
             <>
-              {(showAllAdm || showInspections) && (
+              {(showAllAdm || (showInspections && inspSubTab !== 'machines_inventory')) && (
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -7520,8 +7526,9 @@ export function AdminAnalyticsScheduleView({
 
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {/* 3-Tab Switcher for „Ревизии на обекти“ */}
+            {/* 4-Tab Switcher for „Ревизии на обекти“ */}
             <div
+              className="mi-insp-tabs-bar"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -7560,27 +7567,6 @@ export function AdminAnalyticsScheduleView({
                   Инвентаризация (Ревизия на машини)
                 </button>
               </div>
-              {can('create_inspection', 10) && !okdModalOpen && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={() => {
-                    const nextSite = defaultSiteIdForScope(selectedSiteId, state.sites);
-                    const contacts = resolveSiteResponsibleContacts(state, nextSite);
-                    setOkdSiteId(nextSite);
-                    setOkdChecklist(
-                      buildInitialOkd20PointChecklist({
-                        responsibleName: contacts.technicalManager.name,
-                        responsibleUserId: contacts.technicalManager.userId,
-                        responsiblePhone: contacts.technicalManager.phone,
-                      })
-                    );
-                    setOkdModalOpen(true);
-                  }}
-                >
-                  + Нова ОКД инспекция (20 точки)
-                </button>
-              )}
             </div>
 
             {/* TAB 1: РЕГИСТЪР РЕВИЗИИ */}

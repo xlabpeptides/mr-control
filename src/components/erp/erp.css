@@ -5168,44 +5168,40 @@
   color: #ffffff;
 }
 
-/* Machine Cards Grid/List */
+/* Machine Cards Grid/List — спокойна бяло-сива палитра и достатъчен отстъп отдолу */
 .arteks-erp-root .mi-cards-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding-bottom: 84px;
 }
 
 .arteks-erp-root .mi-card {
   background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-left: 4px solid #94a3b8;
+  border: 1px solid #e2e8f0;
   border-radius: 10px;
-  padding: 11px 12px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  gap: 8px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 .arteks-erp-root .mi-card.is-ok {
-  border-color: #bbf7d0;
-  border-left-color: #16a34a;
-  background: #f8fef9;
+  border-color: #cbd5e1;
+  background: #fafafa;
 }
 .arteks-erp-root .mi-card.is-damaged {
-  border-color: #fde68a;
-  border-left-color: #d97706;
-  background: #fffdf5;
+  border-color: #d97706;
+  background: #ffffff;
 }
 .arteks-erp-root .mi-card.is-repair {
-  border-color: #bfdbfe;
-  border-left-color: #2563eb;
-  background: #f8fbff;
+  border-color: #64748b;
+  background: #ffffff;
 }
 .arteks-erp-root .mi-card.is-diff {
-  border-color: #fecaca;
-  border-left-color: #dc2626;
-  background: #fff8f8;
+  border-color: #dc2626;
+  background: #ffffff;
 }
 
 .arteks-erp-root .mi-card-head {
@@ -5219,13 +5215,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 52px;
+  min-width: 50px;
   padding: 4px 8px;
   border-radius: 6px;
-  background: #0f294a;
-  color: #ffffff;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #0f172a;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.02em;
   flex-shrink: 0;
@@ -5274,28 +5271,24 @@
   transition: all 0.12s ease;
 }
 .arteks-erp-root .mi-state-btn.active-ok {
-  background: #16a34a;
-  border-color: #15803d;
+  background: #0f294a;
+  border-color: #0f294a;
   color: #ffffff;
-  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.25);
 }
 .arteks-erp-root .mi-state-btn.active-damaged {
-  background: #d97706;
-  border-color: #b45309;
+  background: #b45309;
+  border-color: #92400e;
   color: #ffffff;
-  box-shadow: 0 2px 6px rgba(217, 119, 6, 0.25);
 }
 .arteks-erp-root .mi-state-btn.active-repair {
-  background: #2563eb;
-  border-color: #1d4ed8;
+  background: #334155;
+  border-color: #1e293b;
   color: #ffffff;
-  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
 }
 .arteks-erp-root .mi-state-btn.active-missing {
-  background: #dc2626;
-  border-color: #b91c1c;
+  background: #b91c1c;
+  border-color: #991b1b;
   color: #ffffff;
-  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
 }
 
 /* Secondary Compact Utility Row */
@@ -5451,7 +5444,65 @@
   line-height: 1;
 }
 
-/* Sticky Acumatica Bottom Summary Bar */
+/* Компактна изчистена горна лента за фокус режим */
+.arteks-erp-root .mi-focus-topbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-bottom: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 8px 12px 11px;
+  overflow: hidden;
+}
+.arteks-erp-root .mi-focus-exit-btn {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.arteks-erp-root .mi-focus-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+.arteks-erp-root .mi-focus-progress-text {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0f294a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.arteks-erp-root .mi-focus-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: #e2e8f0;
+}
+.arteks-erp-root .mi-focus-progress-fill {
+  height: 100%;
+  background: #0f294a;
+  transition: width 0.2s ease;
+}
+
+/* Максимално тънка долна лента (един ред) */
 .arteks-erp-root .mi-bottom-bar {
   position: sticky;
   bottom: 8px;
@@ -5459,12 +5510,83 @@
   background: #0f294a;
   color: #ffffff;
   border-radius: 10px;
-  padding: 10px 14px;
+  padding: 8px 12px;
   display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  box-shadow: 0 8px 24px rgba(15, 41, 74, 0.28);
+  box-shadow: 0 6px 20px rgba(15, 41, 74, 0.22);
+}
+.arteks-erp-root .mi-bottom-summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.arteks-erp-root .mi-bottom-btn {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 0;
+  background: #ffffff;
+  color: #0f294a;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Черно-бял печат на списък за доброяване (A4) */
+.arteks-erp-root .mi-a4-print-sheet {
+  background: #ffffff;
+  color: #000000;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 14px;
+}
+.arteks-erp-root .mi-a4-header {
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1.5px solid #000000;
+  font-size: 13px;
+}
+.arteks-erp-root .mi-a4-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.arteks-erp-root .mi-a4-table th,
+.arteks-erp-root .mi-a4-table td {
+  border: 1px solid #334155;
+  padding: 5px 6px;
+  text-align: left;
+  vertical-align: middle;
+}
+.arteks-erp-root .mi-a4-table th {
+  background: #f1f5f9;
+  font-weight: 700;
+}
+
+@media (max-width: 768px) {
+  .arteks-erp-root.mi-focus-active .prototype-bar,
+  .arteks-erp-root.mi-focus-active .topbar,
+  .arteks-erp-root.mi-focus-active .erp-action-bar,
+  .arteks-erp-root.mi-focus-active .mi-insp-tabs-bar,
+  .arteks-erp-root.mi-focus-active .mi-command-card {
+    display: none !important;
+  }
+  .arteks-erp-root.mi-focus-active .content-area {
+    padding: 6px 8px 84px !important;
+  }
+  .arteks-erp-root.mi-focus-active .mi-focus-topbar {
+    border-radius: 0;
+    margin: -6px -8px 0;
+    border-left: 0;
+    border-right: 0;
+  }
 }
 
 /*KPI Grid inside Review & Protocol */
@@ -5517,9 +5639,9 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .arteks-erp-root .mi-bottom-bar {
-    flex-direction: column;
-    align-items: stretch;
-    padding: 10px 12px;
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 12px;
   }
 }
 
@@ -5527,7 +5649,14 @@
   .arteks-erp-root .mi-sticky-bar,
   .arteks-erp-root .mi-bottom-bar,
   .arteks-erp-root .mi-workspace-tabs,
+  .arteks-erp-root .mi-focus-topbar,
+  .arteks-erp-root .erp-master-head,
+  .arteks-erp-root .erp-drawer-tabs,
   .arteks-erp-root .mi-no-print {
     display: none !important;
+  }
+  .arteks-erp-root .mi-a4-print-sheet {
+    border: 0 !important;
+    padding: 0 !important;
   }
 }

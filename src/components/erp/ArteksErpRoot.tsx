@@ -58,6 +58,7 @@ function ErpWorkspaceContent() {
     activeTargetTab,
     editingDocument,
     closeDocumentEditor,
+    machineAuditFocusMode,
     toast,
     dismissToast,
   } = useErp();
@@ -178,7 +179,7 @@ function ErpWorkspaceContent() {
   const effectiveViewMode: ViewMode = IS_ERP_DEV ? viewMode : 'work';
 
   return (
-    <div className="arteks-erp-root">
+    <div className={`arteks-erp-root ${machineAuditFocusMode ? 'mi-focus-active' : ''}`}>
       {IS_ERP_DEV && DevErpInteractivePresentation && effectiveViewMode === 'presentation' ? (
         <div
           className="workspace"

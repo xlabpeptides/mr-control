@@ -194,6 +194,28 @@ test('Витания (95 машини): импорт само за Витани�
   const finalSnap = await repo.getSnapshot();
   assert.ok(finalSnap.auditLogs.some((a) => a.action === 'MACHINE_INVENTORY_COMPLETED'));
 
+  // 6) Преотваряне на приключен протокол за доброяване (Кръг N+1) запазва всичко и пише в erp_audit
+  const reopened = await engine.reopenMachineInventoryForRecount(ownerCtx(), {
+    inspectionId: finalized.id,
+  });
+  assert.equal(reopened.status, 'recount');
+  assert.equal(reopened.recountRound, 3);
+  assert.equal(reopened.items.length, 95);
+  assert.equal(
+    reopened.items.find((x) => x.inventoryCode === '1635 А')?.countedQty,
+    1
+  );
+  assert.equal(
+    reopened.items.find((x) => x.inventoryCode === '1164')?.repairVerificationStatus,
+    'verified'
+  );
+  const afterReopenSnap = await repo.getSnapshot();
+  assert.ok(
+    afterReopenSnap.auditLogs.some(
+      (a) => a.action === 'MACHINE_INVENTORY_REOPEN_RECOUNT' && a.entityId === finalized.id
+    )
+  );
+
   // Статичен UI гард
   const uiSrc = fs.readFileSync(
     path.resolve(__dirname, '../../../components/erp/ErpMachineInventoryView.tsx'),

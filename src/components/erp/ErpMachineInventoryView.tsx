@@ -133,6 +133,9 @@ export function ErpMachineInventoryView() {
     can,
     busy,
     setDrawer,
+    setMachineAuditFocusMode,
+    pendingMachineAuditNav,
+    clearPendingMachineAuditNav,
     runMutation,
     showToast,
   } = useErp();
@@ -193,7 +196,7 @@ export function ErpMachineInventoryView() {
   const [loadedInspId, setLoadedInspId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [filterChip, setFilterChip] = useState<FilterChip>('all');
+  const [filterChip, setFilterChip] = useState<FilterChip>('unchecked');
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
   const [expandedQty, setExpandedQty] = useState<Record<string, boolean>>({});
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -214,6 +217,24 @@ export function ErpMachineInventoryView() {
   const dirtyItemsRef = useRef<ErpInspectionItem[] | null>(null);
   const activeInspRef = useRef<ErpInspection | null>(activeServerInspection);
   activeInspRef.current = activeServerInspection;
+
+  // Директно отваряне от протокола („Продължи броенето“ / „Отвори за доброяване“)
+  useEffect(() => {
+    if (!pendingMachineAuditNav) return;
+    setSiteId(pendingMachineAuditNav.siteId);
+    setWorkspaceTab('count');
+    setReviewOpen(false);
+    setFilterChip(pendingMachineAuditNav.filter || 'unchecked');
+    setLoadedInspId(null);
+    clearPendingMachineAuditNav();
+  }, [pendingMachineAuditNav, clearPendingMachineAuditNav]);
+
+  // Фокус режим на мобилен екран при активно броене
+  const isCountingFocus = Boolean(workspaceTab === 'count' && activeServerInspection && !reviewOpen);
+  useEffect(() => {
+    setMachineAuditFocusMode(isCountingFocus);
+    return () => setMachineAuditFocusMode(false);
+  }, [isCountingFocus, setMachineAuditFocusMode]);
 
   // Зареждане на активната ревизия и проверка на локалния офлайн кеш
   useEffect(() => {
@@ -939,6 +960,34 @@ export function ErpMachineInventoryView() {
           {/* Активно броене на терен */}
           {activeServerInspection && !reviewOpen && (
             <>
+              <div className="mi-focus-topbar mi-no-print">
+                <button
+                  type="button"
+                  className="mi-focus-exit-btn"
+                  onClick={() => {
+                    if (dirtyItemsRef.current) {
+                      void persistProgressNow(activeServerInspection.id, dirtyItemsRef.current);
+                    }
+                    setWorkspaceTab('archive');
+                    showToast(`Черновата ${activeServerInspection.code} е запазена.`, 'ok');
+                  }}
+                >
+                  ← Изход
+                </button>
+                <div className="mi-focus-title">
+                  {activeServerInspection.code} · {currentSite?.name || siteId}
+                </div>
+                <div className="mi-focus-progress-text">
+                  {stats.checkedCount} / {stats.total}
+                </div>
+                <div className="mi-focus-progress-track">
+                  <div
+                    className="mi-focus-progress-fill"
+                    style={{ width: `${stats.progressPct}%` }}
+                  />
+                </div>
+              </div>
+
               <div className="mi-sticky-bar">
                 {isRecountMode && (
                   <div
@@ -1484,32 +1533,19 @@ export function ErpMachineInventoryView() {
                 )}
               </div>
 
-              {/* Плаваща долна лента за обобщение и преход към Преглед / Доброяване */}
+              {/* Плаваща тънка долна лента (един ред) */}
               <div className="mi-bottom-bar">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 800 }}>
-                    Проверени {stats.checkedCount} от {stats.total} машини ({stats.progressPct}%)
-                  </div>
-                  <div style={{ fontSize: 11.5, color: '#cbd5e1' }}>
-                    Остават: {stats.uncheckedCount} · Отклонения/ремонт: {stats.discrepancyCount}
-                  </div>
+                <div className="mi-bottom-summary">
+                  Проверени <strong>{stats.checkedCount}</strong> от <strong>{stats.total}</strong>
+                  {stats.discrepancyCount > 0 ? ` · Откл: ${stats.discrepancyCount}` : ''}
                 </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{
-                      minHeight: 44,
-                      background: '#16a34a',
-                      borderColor: '#15803d',
-                      fontWeight: 800,
-                      width: '100%',
-                    }}
-                    onClick={() => setReviewOpen(true)}
-                  >
-                    Преглед, доброяване и приключване →
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="mi-bottom-btn"
+                  onClick={() => setReviewOpen(true)}
+                >
+                  Преглед →
+                </button>
               </div>
             </>
           )}

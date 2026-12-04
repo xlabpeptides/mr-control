@@ -1289,6 +1289,7 @@ export function ErpGlobalDrawer() {
     navigateByTarget,
     setSelectedSiteId,
     openDocumentEditor,
+    openMachineAuditSession,
     can,
   } = useErp();
 
@@ -1307,6 +1308,8 @@ export function ErpGlobalDrawer() {
   const [vipCardTab, setVipCardTab] = useState<'overview' | 'history'>('overview');
   const [whCardTab, setWhCardTab] = useState<'overview' | 'edit' | 'history'>('overview');
   const [masterCardTab, setMasterCardTab] = useState<'overview' | 'history'>('overview');
+  const [machinePrintOpen, setMachinePrintOpen] = useState<boolean>(false);
+  const [machinePrintScope, setMachinePrintScope] = useState<'unchecked' | 'all'>('unchecked');
 
   // Material modal inline states
   const [editPrice, setEditPrice] = useState<string>('');
@@ -9476,10 +9479,49 @@ export function ErpGlobalDrawer() {
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="mi-no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {(ins.status === 'draft' || ins.status === 'recount') && can('create_inspection', 10) && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() =>
+                    openMachineAuditSession({
+                      siteId: ins.siteId,
+                      inspectionId: ins.id,
+                      filter: uncheckedCnt > 0 ? 'unchecked' : 'all',
+                    })
+                  }
+                >
+                  {uncheckedCnt > 0
+                    ? `Продължи броенето (остават ${uncheckedCnt})`
+                    : 'Продължи броенето'}
+                </button>
+              )}
+              {ins.status === 'completed' &&
+                (effectiveRole === 'okd' || effectiveRole === 'inspector') &&
+                can('create_inspection', 10) && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={async () => {
+                      const reopened = await runMutation((eng, ctx) =>
+                        eng.reopenMachineInventoryForRecount(ctx, { inspectionId: ins.id })
+                      );
+                      if (reopened) {
+                        openMachineAuditSession({
+                          siteId: reopened.siteId,
+                          inspectionId: reopened.id,
+                          filter: uncheckedCnt > 0 ? 'unchecked' : 'diff',
+                        });
+                      }
+                    }}
+                  >
+                    Отвори за доброяване (Кръг {(ins.recountRound || 1) + 1})
+                  </button>
+                )}
               <button
                 type="button"
-                className="btn btn-sm btn-primary"
+                className="btn btn-sm"
                 onClick={() =>
                   exportRowsToXlsx(
                     `${ins.code}_машини.xlsx`,
@@ -9499,7 +9541,110 @@ export function ErpGlobalDrawer() {
               >
                 Експорт CSV
               </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setMachinePrintScope(uncheckedCnt > 0 ? 'unchecked' : 'all');
+                  setMachinePrintOpen((prev) => !prev);
+                }}
+              >
+                Печат за терен (A4)
+              </button>
             </div>
+
+            {machinePrintOpen && (() => {
+              const printItems = ins.items.filter((it) =>
+                machinePrintScope === 'unchecked' ? it.countedQty === undefined : true
+              );
+              return (
+                <div className="mi-a4-print-sheet">
+                  <div className="mi-no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #cbd5e1' }}>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <strong style={{ fontSize: 13 }}>Списък за терен (A4):</strong>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${machinePrintScope === 'unchecked' ? 'btn-primary' : ''}`}
+                        onClick={() => setMachinePrintScope('unchecked')}
+                      >
+                        Само непроверени ({uncheckedCnt})
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${machinePrintScope === 'all' ? 'btn-primary' : ''}`}
+                        onClick={() => setMachinePrintScope('all')}
+                      >
+                        Всички ({ins.items.length})
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => {
+                          if (typeof window !== 'undefined') window.print();
+                        }}
+                      >
+                        Отпечатай (A4)
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setMachinePrintOpen(false)}
+                      >
+                        Скрий
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mi-a4-header">
+                    <div>
+                      <strong>ПРОТОКОЛ ЗА ДОБРОЯВАНЕ НА МАШИНИ · {ins.code}</strong>
+                    </div>
+                    <div style={{ fontSize: 11, marginTop: 2 }}>
+                      Обект: {site ? `${site.code} - ${site.name}` : ins.siteName || ins.siteId} | Кръг: {ins.recountRound || 1} | Позиции: {printItems.length} | Дата: _______________ | Проверил: _______________________
+                    </div>
+                    <div style={{ fontSize: 10, marginTop: 2 }}>
+                      Легенда: И = Изправна, П = Повредена, Р = На ремонт, Л = Липсва
+                    </div>
+                  </div>
+
+                  <table className="mi-a4-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 28 }}>№</th>
+                        <th style={{ width: 76 }}>Инв. код</th>
+                        <th>Машина</th>
+                        <th style={{ width: 42 }}>Сист.</th>
+                        <th style={{ width: 120 }}>И / П / Р / Л</th>
+                        <th style={{ width: 150 }}>Бележка</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {printItems.map((it, pIdx) => (
+                        <tr key={it.id || it.itemId || pIdx}>
+                          <td>{pIdx + 1}</td>
+                          <td style={{ fontFamily: 'monospace', fontWeight: 700 }}>{it.inventoryCode || '-'}</td>
+                          <td>{cleanMachineDisplayName(it.label, it.inventoryCode)}</td>
+                          <td style={{ textAlign: 'center' }}>{it.expectedQty ?? 1}</td>
+                          <td style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
+                            ☐ И &nbsp; ☐ П &nbsp; ☐ Р &nbsp; ☐ Л
+                          </td>
+                          <td>{it.note || ''}</td>
+                        </tr>
+                      ))}
+                      {printItems.length === 0 && (
+                        <tr>
+                          <td colSpan={6} style={{ textAlign: 'center', padding: 12 }}>
+                            Няма позиции за печат в избрания филтър.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
 
             <div className="panel" style={{ padding: 12 }}>
               <div style={{ fontWeight: 700, color: 'var(--erp-navy)', marginBottom: 8 }}>
@@ -9532,9 +9677,9 @@ export function ErpGlobalDrawer() {
                         <td>
                           {it.expectedQty ?? 1} {it.unit || 'бр.'}
                         </td>
-                        <td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
                           <strong>
-                            {it.countedQty !== undefined ? `${it.countedQty} ${it.unit || 'бр.'}` : 'непроверена'}
+                            {it.countedQty !== undefined ? `${it.countedQty} ${it.unit || 'бр.'}` : '—'}
                           </strong>
                           {it.round1Qty !== undefined && (
                             <div style={{ fontSize: 11, color: '#64748b' }}>Кръг 1: {it.round1Qty}</div>

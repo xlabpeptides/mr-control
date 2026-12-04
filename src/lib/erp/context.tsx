@@ -176,6 +176,19 @@ export interface ErpContextValue {
   editingDocument: ErpEditingDocumentState | null;
   openDocumentEditor: (kind: ErpEditableDocumentKind, id: string) => void;
   closeDocumentEditor: () => void;
+  machineAuditFocusMode: boolean;
+  setMachineAuditFocusMode: (active: boolean) => void;
+  pendingMachineAuditNav: {
+    siteId: string;
+    inspectionId: string;
+    filter?: 'unchecked' | 'all' | 'diff';
+  } | null;
+  openMachineAuditSession: (opts: {
+    siteId: string;
+    inspectionId: string;
+    filter?: 'unchecked' | 'all' | 'diff';
+  }) => void;
+  clearPendingMachineAuditNav: () => void;
   showToast: (message: string, tone?: 'ok' | 'err' | 'warn') => void;
   dismissToast: () => void;
   can: (action: ActionKind, module?: ModuleNumber) => boolean;
@@ -284,6 +297,28 @@ export function ErpProvider({
 
   const closeDocumentEditor = useCallback(() => {
     setEditingDocument(null);
+  }, []);
+
+  const [machineAuditFocusMode, setMachineAuditFocusMode] = useState<boolean>(false);
+  const [pendingMachineAuditNav, setPendingMachineAuditNav] = useState<{
+    siteId: string;
+    inspectionId: string;
+    filter?: 'unchecked' | 'all' | 'diff';
+  } | null>(null);
+
+  const openMachineAuditSession = useCallback(
+    (opts: { siteId: string; inspectionId: string; filter?: 'unchecked' | 'all' | 'diff' }) => {
+      setPendingMachineAuditNav(opts);
+      setDrawer(null);
+      setWorkTab('work');
+      navigateByTarget('adm_inspections');
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  const clearPendingMachineAuditNav = useCallback(() => {
+    setPendingMachineAuditNav(null);
   }, []);
 
   const [gpsSelectedId, setGpsSelectedId] = useState<string>('CB 4821 KP');
@@ -750,6 +785,11 @@ export function ErpProvider({
     editingDocument,
     openDocumentEditor,
     closeDocumentEditor,
+    machineAuditFocusMode,
+    setMachineAuditFocusMode,
+    pendingMachineAuditNav,
+    openMachineAuditSession,
+    clearPendingMachineAuditNav,
     showToast,
     dismissToast,
     can,

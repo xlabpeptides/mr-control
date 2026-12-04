@@ -9210,6 +9210,58 @@ export class ErpEngine {
     });
   }
 
+  /** Преотваря вече приключен протокол за доброяване (Кръг N+1), запазвайки всички преброени машини */
+  async reopenMachineInventoryForRecount(
+    ctx: ActorContext,
+    input: { inspectionId: string }
+  ): Promise<ErpInspection> {
+    const effective = assertAuthorized(ctx, 'create_inspection', 10);
+    return this.runOriginTx(ctx, async (tx) => {
+      const existing = await tx.get<ErpInspection>('erp_inspections', input.inspectionId);
+      if (!existing) throw new NotFoundError('Протоколът не е намерен.');
+      if (existing.archived) {
+        throw new ValidationError('Архивиран протокол не може да бъде преотварян.');
+      }
+
+      const prevRound = existing.recountRound || 1;
+      const nextRound = prevRound + 1;
+      const itemsWithHistory = existing.items.map((it) => ({
+        ...it,
+        round1Qty: it.round1Qty !== undefined ? it.round1Qty : it.countedQty,
+      }));
+      const remainingCount = itemsWithHistory.filter(
+        (it) =>
+          it.countedQty === undefined ||
+          Number(it.countedQty) !== Number(it.expectedQty ?? 1) ||
+          it.machineCondition === 'damaged' ||
+          it.machineCondition === 'in_repair' ||
+          it.machineCondition === 'missing'
+      ).length;
+
+      const reopened: ErpInspection = {
+        ...existing,
+        status: 'recount',
+        recountRound: nextRound,
+        completedAt: undefined,
+        completedBy: undefined,
+        items: itemsWithHistory,
+      };
+      tx.set('erp_inspections', reopened.id, reopened);
+
+      this.pushAudit(tx, ctx, effective, {
+        action: 'MACHINE_INVENTORY_REOPEN_RECOUNT',
+        module: 10,
+        entityType: 'inspection',
+        entityId: reopened.id,
+        entityLabel: reopened.code,
+        siteId: reopened.siteId,
+        beforeSummary: `статус=${existing.status}, кръг=${prevRound}`,
+        afterSummary: `статус=recount, кръг=${nextRound}, за проверка=${remainingCount}`,
+      });
+      return reopened;
+    });
+  }
+
   /** Заключва ревизията на машини като приключена и я вписва в одитния лог */
   async finalizeMachineInventory(
     ctx: ActorContext,
